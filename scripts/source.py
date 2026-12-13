@@ -1,0 +1,222 @@
+"""Collect evidence only. Never check out a PR, stage, run builds or change refs."""
+
+import ast
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess as sp
+from urllib.parse import urlparse
+
+SKIP = re.compile(
+    r"(?i)(?:^|/)(?:\.git|\.env[^/]*|\.npmrc|\.pypirc|\.netrc|\.ssh|\.aws|\.venv|\.cache|node_modules|\.next|__pycache__|dist|build|target|coverage|\.runs|\.local|vendor|\.gradle|DerivedData|out|output|outputs|id_rsa|id_ed25519|[^/]*(?:credentials|password|secret|private[-_]?key|token\.json)[^/]*)(?:/|$)|(?:\.min\.[cm]?js|\.map|\.lock|lock\.json|\.pem|\.key|\.p12|\.pfx|\.der|\.jks|\.kdbx|\.sqlite3?|\.db|\.bin|\.png|\.mp[34]|\.web[mp]|\.gif|\.wav|\.mov|\.jpe?g|\.glb|\.ttf|\.pdf|\.zip|\.gz|\.pyc|\.dylib|\.exe|\.wasm|\.so)$"
+)
+SENSITIVE = re.compile(
+    r"(?i)(?:\b(?:api[_-]?key|auth(?:orization)?|access[_-]?token|password|passwd|secret|token)\b[\x22\x27]?\s*[:=]|(?:gh[pousr]_|github_pat_|sk-|AKIA|xox[bp]-)[A-Za-z0-9_-]{10,}|://\S+:\S+@|BEGIN .*PRIVATE KEY|[a-z0-9+/=_-]{60,})"
+)
+
+
+def clean(text):
+    text = re.sub(
+        r"-----BEGIN [^-]*PRIVATE KEY-----.*?(?:-----END [^-]*PRIVATE KEY-----|\Z)",
+        "[omitted]",
+        text,
+        flags=re.S,
+    )
+    return "\n".join(
+        "[omitted]" if SENSITIVE.search(line) else line[:700] for line in text.splitlines()
+    )
+
+
+def names_for_header(first):
+    """Git quotes paths with control bytes or non-ASCII, sometimes only one side."""
+    if '"' not in first:
+        a, sep, b = first.partition(" b/")
+        return (a[2:], b) if sep and a.startswith("a/") else None
+    match = re.fullmatch(r'("(?:[^"\\]|\\.)*"|a/.*?) ("(?:[^"\\]|\\.)*"|b/.*)', first)
+    if not match:
+        return None
+
+    def unpack(x):
+        if not x.startswith('"'):
+            return x
+        data = ast.literal_eval("b" + x)
+        return data.decode("utf-8", "replace")
+
+    try:
+        a, b = map(unpack, match.groups())
+        return (a[2:], b[2:]) if a.startswith("a/") and b.startswith("b/") else None
+    except (ValueError, SyntaxError):
+        return None
+
+
+def read(repo, target, base=None):
+    repo = Path(repo).resolve()
+    env = dict(
+        os.environ,
+        GIT_OPTIONAL_LOCKS="0",
+        GIT_LITERAL_PATHSPECS="1",
+        GIT_TERMINAL_PROMPT="0",
+        GH_PROMPT_DISABLED="1",
+        GH_NO_UPDATE_NOTIFIER="1",
+        GH_PAGER="cat",
+        NO_COLOR="1",
+    )
+
+    def call(*args, optional=False, raw=False):
+        if args[0] == "git":
+            args = ("git", "-c", "core.fsmonitor=false", "-c", "core.quotePath=false", *args[1:])
+        res = sp.run(args, cwd=repo, env=env, capture_output=True, timeout=80, stdin=sp.DEVNULL)
+        if res.returncode:
+            if optional:
+                return ""
+            raise ValueError(
+                f"{args[0]} failed: " + clean(res.stderr.decode(errors="replace"))[:480]
+            )
+        return res.stdout if raw else res.stdout.decode("utf-8", "replace").rstrip("\n")
+
+    files = []
+    skipped = 0
+
+    def add(name, patch):
+        nonlocal skipped
+        if (
+            not name
+            or SKIP.search(name)
+            or SENSITIVE.search(name)
+            or "\0" in patch
+            or "Binary files " in patch
+            or not patch.strip()
+        ):
+            skipped += 1
+            return
+        files.append((name, clean(patch)))
+
+    if target in ("--local", "--branch"):
+        repo = Path(call("git", "rev-parse", "--show-toplevel"))
+        head = call("git", "rev-parse", "--verify", "HEAD", optional=True)
+        if call("git", "ls-files", "-u"):
+            raise ValueError("Resolve the merge conflict or select a PR first.")
+        start = head
+        if target == "--branch":
+            if not head:
+                raise ValueError("No commits. Use --local.")
+            if not base:
+                base = call(
+                    "git",
+                    "symbolic-ref",
+                    "-q",
+                    "--short",
+                    "refs/remotes/origin/HEAD",
+                    optional=True,
+                )
+            if not base:
+                names = {
+                    n
+                    for n in call(
+                        "git",
+                        "for-each-ref",
+                        "--format=%(refname:short)",
+                        "refs/heads",
+                        "refs/remotes/origin",
+                    ).splitlines()
+                    if n in ("main", "master", "origin/main", "origin/master")
+                }
+                choices = {n.split("/")[-1] for n in names}
+                if len(choices) != 1:
+                    raise ValueError("Specify --base REF to identify the main branch.")
+                base = choices.pop()
+                if "origin/" + base in names:
+                    base = "origin/" + base
+            if not base or base.startswith("-"):
+                raise ValueError("Invalid base ref")
+            rev = call("git", "rev-parse", "--verify", "--end-of-options", base + "^{commit}")
+            start = call("git", "merge-base", rev, head)
+        if not start:
+            start = call("git", "hash-object", "-t", "tree", "--stdin")
+        meta = dict(mode=target[2:], head=head, base=start, ref=base)
+        diff = ["git", "diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames"]
+        tracked = call(*diff, "--name-only", "-z", start, "--", raw=True).split(b"\0")
+        others = call("git", "ls-files", "--others", "--exclude-standard", "-z", raw=True).split(
+            b"\0"
+        )
+        new_names = set(others)
+        for raw in dict.fromkeys(tracked + others):
+            if not raw:
+                continue
+            name = os.fsdecode(raw)
+            if not name.isprintable():
+                skipped += 1
+                continue
+            path = repo / name
+            if (
+                SKIP.search(name)
+                or SENSITIVE.search(name)
+                or path.is_symlink()
+                or not path.resolve().is_relative_to(repo)
+                or (path.exists() and (not path.is_file() or path.stat().st_size > 1500000))
+            ):
+                skipped += 1
+                continue
+            if raw not in new_names:
+                add(name, call(*diff, "-U3", start, "--", name))
+            else:
+                data = path.read_bytes()
+                if b"\0" in data:
+                    skipped += 1
+                    continue
+                add(
+                    name,
+                    "\n".join("+" + line for line in data.decode("utf-8", "replace").splitlines()),
+                )
+    else:
+        if base:
+            raise ValueError("--base is for --branch.")
+        if target and not re.fullmatch(
+            r"(?:[1-9]\d*|https://github\.com/[\w.-]+/[\w.-]+/pull/[1-9]\d*/?)", target
+        ):
+            raise ValueError("Expected GitHub PR URL, number, --local or --branch.")
+        view = ["gh", "pr", "view", *([target.rstrip("/")] if target else []), "--json"]
+        keys = "number,url,title,body,baseRefOid,headRefOid"
+        info = json.loads(call(*view, keys))
+        url = info["url"]
+        if urlparse(url).hostname != "github.com":
+            raise ValueError("Unexpected PR host")
+        patch = call("gh", "pr", "diff", url, "--color", "never")
+        snapshot = json.loads(call("gh", "pr", "view", url, "--json", "baseRefOid,headRefOid"))
+        if any(snapshot[k] != info[k] for k in snapshot):
+            raise ValueError("PR changed while reading. Retry.")
+        meta = dict(
+            mode="pr",
+            url=url,
+            number=info["number"],
+            title=clean(info["title"]),
+            body=clean(info["body"] or "")[:5000],
+            head=info["headRefOid"],
+            base=info["baseRefOid"],
+        )
+        for chunk in re.split(r"(?m)^diff --git ", patch)[1:]:
+            first = chunk.split("\n", 1)[0]
+            paths = names_for_header(first)
+            if not paths or SKIP.search(paths[0]) or SENSITIVE.search(paths[0]):
+                skipped += 1
+                continue
+            add(paths[1], "diff --git " + chunk)
+    if not files:
+        raise ValueError("No usable changes in this source. Nothing to render.")
+    limit = 100000
+    chosen = []
+    for name, patch in sorted(files, key=lambda pair: len(pair[1])):
+        n = min(len(patch), limit, 22000)
+        if n <= 0:
+            break
+        chosen.append(dict(path=name, patch=patch[:n], truncated=n < len(patch)))
+        limit -= n
+    return dict(
+        **meta,
+        files=chosen,
+        omitted=skipped + len(files) - len(chosen),
+        partial=len(files) > len(chosen) or any(row["truncated"] for row in chosen),
+        digest=hashlib.sha256(json.dumps(files, ensure_ascii=True).encode()).hexdigest(),
+    )

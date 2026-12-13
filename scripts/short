@@ -1,0 +1,6 @@
+#!/bin/bash
+set -eu
+here="$(cd "$(dirname "$0")" && pwd)"
+py="${CODEX_HOME:-$HOME/.codex}/pr-short/python/bin/python3"
+if [ ! -x "$py" ]; then py=python3; fi
+exec "$py" -B "$here/short.py" "$@"
