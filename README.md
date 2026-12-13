@@ -4,7 +4,7 @@ Review a Git commit, pull request or local changes through a narrated 3D cartoon
 
 A robot packs an order. Two parcels roll off the belt. The robot catches one, reaches for the second and waits. A narrator explains why a double click now places just one order.
 
-PR Short finds a story in a code change. Codex writes an original Three.js scene, times the action to the recorded narration and checks the keyframes. You get **one vertical MP4** with captions, voice and sound effects.
+PR Short finds a story in a code change. Codex writes an original Three.js scene, times the action to the recorded narration and checks the keyframes. You get **one vertical MP4** with captions, local narration, an original score and timed sound effects.
 
 | Picture | Sound | Typical length |
 | --- | --- | --- |
@@ -12,7 +12,7 @@ PR Short finds a story in a code change. Codex writes an original Three.js scene
 
 ## Install on macOS
 
-You need Codex, Git, Python 3.11 or newer, Node.js 20 or newer with npm, FFmpeg with libx264 and FFprobe, and Chrome with WebGL2. To read GitHub PRs, install the GitHub CLI and sign in with `gh auth login`. Local Git modes work without GitHub.
+Tested on Apple Silicon with Python 3.12. You need Codex, Git, curl, Python 3.11 or newer with compatible PyTorch and ONNX Runtime wheels, Node.js 20 or newer with npm, FFmpeg with libx264 and FFprobe, and Chrome with WebGL2. To read GitHub PRs, install the GitHub CLI and sign in with `gh auth login`. Local Git modes work without GitHub.
 
 ```sh
 git clone --branch add-pr-short https://github.com/Xenox-developer/pr-short.git
@@ -20,7 +20,7 @@ cd pr-short
 ./install.sh
 ```
 
-The installer creates a Python environment, installs Three.js and Playwright, checks the browser and voice, then copies the skill into `$CODEX_HOME/skills/pr-short`. The default Codex home is `~/.codex`. An existing skill is left untouched. If Chrome is installed elsewhere, set `CHROME_BIN` to its executable.
+The installer creates a Python environment, installs Three.js and Playwright, downloads about 501 MB of speech models, verifies their SHA-256 checksums, checks the browser and voice, then copies the skill into `$CODEX_HOME/skills/pr-short`. The default Codex home is `~/.codex`. An existing skill is left untouched. If Chrome is installed elsewhere, set `CHROME_BIN` to its executable.
 
 ## Make a film
 
@@ -65,17 +65,29 @@ Each review uses your Codex allowance. Filtered commit content and preview frame
 
 Find videos under `~/Movies/PR Short/<project>-<id>/<SHA>.mp4` or specify `auto enable --output /absolute/path` outside the repository. Use `auto status` for the precise path, pending jobs and failed SHAs. To retry one manually, use `$pr-short --commit SHA`.
 
-## Language and voice
+## Narration, music and effects
 
-English is the default. Ask Codex to change the language in PR Short settings or run these commands from the clone.
+English is the default. Changing the language updates the narrator, captions and in-scene text for both manual and automatic reviews. Local narration never requires a speech API. The installer stores models in `$CODEX_HOME/pr-short/models` outside the repository. See the upstream projects for model terms.
+
+| Language | Default local narrator |
+| --- | --- |
+| English, including regional tags | [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) via [ONNX](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0), `bm_george` |
+| Russian, including regional tags | [Silero](https://github.com/snakers4/silero-models#text-to-speech), `v5_6_ru`, `aidar` |
+| Other languages | An installed macOS `say` voice for the selected language |
+
+Ask Codex to change PR Short settings or run these examples from the clone. Each change persists.
 
 ```sh
 scripts/short config --language ru
 scripts/short config --language en --voice auto
+scripts/short config --music off --effects on
+scripts/short config --music on --effects on
 scripts/short doctor
 ```
 
-The language applies to narration, captions and text in the scene. The default voice comes from macOS `say`. Use `say -v '?'` to see available voices. If a voice is missing, the skill stops before rendering.
+With `--provider local`, set `--voice af_heart` for another English voice or `--voice xenia` for another Russian voice. A saved macOS voice remains active until you switch languages or choose `--voice auto`. Use `--provider say` for system speech, or `--provider local --voice auto` to restore automatic selection. Run `scripts/short models` to verify or restore missing models. If local speech is unavailable, the job stops with an error.
+
+Music and effects start enabled. The mixer fits a score to the cut, plays scene cues such as paper, clicks, projector noise and applause, and lowers the background during speech. Without explicit cues it places light accents on action beats. The [directing guide](references/directing.md) covers timing and pronunciation.
 
 **Optional paid speech.** Set `OPENAI_API_KEY` in the environment and run `scripts/short config --provider openai` to send narration lines and voice instructions to OpenAI TTS. Switch back with `scripts/short config --provider local`. The renderer does not use a paid video API.
 
@@ -91,4 +103,4 @@ Settings and runtime dependencies live under `$CODEX_HOME/pr-short`. See [the sk
 "${CODEX_HOME:-$HOME/.codex}/pr-short/python/bin/python3" -m unittest discover -s tests -v
 ```
 
-The tests use disposable Git repositories and simulated API responses. They do not spend speech credits.
+The tests use disposable Git repositories and simulated API responses. Set `PR_SHORT_TEST_MODELS=1` to also synthesize both narrators using the installed models. The tests do not spend speech credits.

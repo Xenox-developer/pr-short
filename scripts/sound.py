@@ -1,4 +1,4 @@
-"""Per-line speech and timed foley. Local mixing with ducking during narration."""
+"""Resolve the narrator and measure the final processed speech for each caption."""
 
 import hashlib
 import json
@@ -7,13 +7,13 @@ import os
 import re
 import subprocess as sp
 from urllib.request import build_opener, HTTPRedirectHandler, Request
-import wave
+import voice_models
 import numpy as np
 
 SR = 48000
 
 
-def local_voice(cfg):
+def say_voice(cfg):
     lang = cfg["language"].lower().replace("_", "-")
     code = lang.split("-")[0]
     voices = []
@@ -50,20 +50,55 @@ def local_voice(cfg):
     )
 
 
+def narrator(cfg):
+    tts = cfg["tts"]
+    provider = tts["provider"]
+    selected = tts.get("voice")
+    if provider == "openai":
+        return provider, selected or "onyx"
+    if provider not in ("local", "say"):
+        raise ValueError("Unknown voice provider")
+    lang = cfg["language"].lower().split("-")[0]
+    if provider == "local" and lang in voice_models.DEFAULTS:
+        engine, default = voice_models.DEFAULTS[lang]
+        if not selected:
+            return engine, default
+        if (lang == "en" and re.fullmatch(r"[ab][fm]_[a-z]+", selected)) or (
+            lang == "ru" and selected in voice_models.SILERO_VOICES
+        ):
+            return engine, selected
+        # A saved macOS voice from an earlier install is an explicit choice.
+    return "say", say_voice(cfg)
+
+
+def check_voice(cfg):
+    engine, voice = narrator(cfg)
+    if engine in ("kokoro", "silero"):
+        voice_models.check(engine, voice)
+    return engine, voice
+
+
+def local_voice(cfg):
+    return narrator(cfg)[1]
+
+
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
 
 
 def synthesize(dest, text, cfg, voice):
-    if cfg["tts"]["provider"] == "local":
+    engine, _ = narrator(cfg)
+    if engine in ("kokoro", "silero"):
+        return voice_models.speech(dest, text, engine, voice, cfg["tts"]["rate"])
+    if engine == "say":
         sp.run(
             ["say", "-v", voice, "-r", str(cfg["tts"]["rate"]), "-o", str(dest), "-f", "-"],
             input=text.encode(),
             check=True,
             timeout=60,
         )
-    else:
+    elif engine == "openai":
         key = os.getenv("OPENAI_API_KEY")
         if not key:
             raise ValueError("Set OPENAI_API_KEY to use the configured OpenAI voice.")
@@ -86,6 +121,8 @@ def synthesize(dest, text, cfg, voice):
         if raw[:4] != b"RIFF":
             raise ValueError("Invalid speech response")
         dest.write_bytes(raw)
+    else:
+        raise ValueError("Unknown speech engine")
 
 
 def speech(work, cfg):
@@ -95,21 +132,28 @@ def speech(work, cfg):
         raise ValueError("Missing narration")
     if spec.get("language") != cfg["language"]:
         raise ValueError("Narration language must match the job settings.")
-    local = cfg["tts"]["provider"] == "local"
-    voice = local_voice(cfg) if local else cfg["tts"].get("voice") or "onyx"
+    engine, voice = narrator(cfg)
     items = []
     end = 0.0
     for i, line in enumerate(lines):
         text = line["text"].strip()
         if not text or len(text) > 240 or "[[" in text or "]]" in text:
             raise ValueError("Use short plain narration lines.")
-        key = hashlib.sha256(json.dumps([cfg, voice, text], sort_keys=True).encode()).hexdigest()
-        dest = work / (key + (".aiff" if local else ".wav"))
+        key = hashlib.sha256(
+            json.dumps([cfg["language"], cfg["tts"], engine, voice, text], sort_keys=True).encode()
+        ).hexdigest()
+        dest = work / (key + (".aiff" if engine == "say" else ".wav"))
         if not dest.exists():
             tmp = dest.with_name("temp" + dest.suffix)
             tmp.unlink(missing_ok=True)
             synthesize(tmp, text, cfg, voice)
             tmp.replace(dest)
+        # Kokoro and say apply rate internally. Silero uses pitch-preserving time stretching.
+        speed = cfg["tts"]["rate"] / 158 if engine == "silero" else 1.0
+        filters = (f"atempo={speed}," if speed != 1 else "") + (
+            "highpass=f=70,acompressor=threshold=0.105:ratio=1.85:attack=16:release=135:knee=2.2:makeup=1.12,"
+            "equalizer=f=6500:t=q:w=1.1:g=-1"
+        )
         raw = sp.check_output(
             [
                 "ffmpeg",
@@ -118,6 +162,8 @@ def speech(work, cfg):
                 "error",
                 "-i",
                 dest,
+                "-af",
+                filters,
                 "-ac",
                 "1",
                 "-ar",
@@ -128,19 +174,32 @@ def speech(work, cfg):
             ]
         )
         y = np.frombuffer(raw, "<f4")
-        idx = np.where(np.abs(y) > 0.006)[0]
+        idx = np.where(np.abs(y) > 0.003)[0]
         if not len(idx):
             raise ValueError("No audible speech in line " + str(i))
-        y = y[max(0, idx[0] - 1800) : idx[-1] + 4400]
-        peak = np.abs(y).max()
-        y = np.tanh(y * 1.6 / peak) * 0.84
+        y = y[max(0, idx[0] - 1550) : idx[-1] + 3100].copy()
+        window = SR // 20
+        blocks = np.pad(y, (0, (-len(y)) % window)).reshape(-1, window)
+        rms = np.sqrt(np.mean(blocks**2, axis=1))
+        active = np.sqrt(np.mean(rms[rms > 0.085 * rms.max()] ** 2))
+        if not np.isfinite(active) or active <= 0:
+            raise ValueError("Invalid audio level")
+        y *= min(0.124 / active, 0.91 / np.max(np.abs(y)))
+        fade = min(220, len(y) // 2)
+        if fade:
+            ramp = np.linspace(0, 1, fade)
+            y[:fade] *= ramp
+            y[-fade:] *= ramp[::-1]
         start = float(line.get("at", end + float(line.get("pause", 0.35 if i else 0.45))))
         if not math.isfinite(start) or start < end - 0.00001:
             raise ValueError(f"Line {i} overlaps previous line ending at {end:.2f}s")
         end = start + len(y) / SR
         if end > 120:
             raise ValueError("Narration exceeds two minutes")
-        items.append((start, end, line.get("caption", text).strip(), y))
+        printed = (
+            re.sub(r"\+(?=[аеёиоуыэюя])", "", text, flags=re.I) if engine == "silero" else text
+        )
+        items.append((start, end, line.get("caption", printed).strip(), y))
     duration = math.ceil((end + float(spec.get("tail", 1.25))) * cfg["fps"]) / cfg["fps"]
     if not end <= duration <= 120:
         raise ValueError("Invalid tail duration")
@@ -154,6 +213,7 @@ def speech(work, cfg):
     timing = dict(
         duration=duration,
         language=cfg["language"],
+        engine=engine,
         voice=voice,
         cues=[dict(start=round(a, 4), end=round(b, 4), text=c) for a, b, c, _ in items],
     )
@@ -164,57 +224,3 @@ def speech(work, cfg):
             cue["y"] = line["y"]
     (work / "timing.json").write_text(json.dumps(timing, ensure_ascii=False, indent=2))
     return timing
-
-
-def mix(work, events):
-    # Small procedural sound palette. All cues are in absolute seconds.
-    v = np.load(work / "voice.npy", allow_pickle=False)
-    bus = np.zeros((len(v), 2), dtype=np.float32)
-    rng = np.random.default_rng(216)
-    for event in events:
-        at, kind, frequency, length, gain, *rest = event
-        pan = rest[0] if rest else 0
-        if not (
-            0 <= at < len(v) / SR
-            and 20 <= frequency <= 12000
-            and 0.001 <= length <= 20
-            and 0 <= gain <= 1
-            and -1 <= pan <= 1
-        ):
-            raise ValueError("Invalid foley cue " + str(event))
-        a = round(at * SR)
-        n = min(len(v) - a, round(length * SR))
-        t = np.arange(n) / SR
-        u = t / length
-        p = 2 * np.pi * frequency * t
-        if kind == "bell":
-            y = (np.sin(p) + 0.31 * np.sin(p * 2.013) + 0.13 * np.sin(3.92 * p)) * np.exp(-5 * u)
-        elif kind == "pluck":
-            y = (np.sin(p) + 0.36 * np.sin(p * 2) + 0.18 * np.sin(p * 3)) * np.exp(-6 * u)
-        elif kind == "pop":
-            y = np.sin(p * (1.9 - 0.83 * u)) * np.exp(-6 * u)
-        elif kind == "motor":
-            y = (np.sin(p + 0.9 * np.sin(t * 35)) + 0.4 * np.sin(1.98 * p)) * np.sin(
-                np.pi * u
-            ) ** 0.5
-        elif kind == "swish":
-            noise = rng.standard_normal(n)
-            k = max(1, min(n, int(SR / frequency)))
-            y = (
-                np.convolve(noise, np.ones(k) / np.sqrt(k), mode="same")
-                * np.sin(np.pi * u) ** 2
-                * 0.52
-            )
-        elif kind == "pad":
-            y = (np.sin(p) + np.sin(p * 1.005)) * 0.5 * np.sin(np.pi * u)
-        else:
-            raise ValueError("Unknown sound " + kind)
-        y *= gain * np.minimum(1, t / 0.004) * np.minimum(1, (length - t) / 0.008)
-        bus[a : a + n] += y[:, None] * np.sqrt([1 - pan, 1 + pan])
-    # Sidechain gain follows the voice. Normalize loudness again during MP4 encoding.
-    env = np.maximum.reduceat(np.abs(v), np.arange(0, len(v), 480))
-    duck = np.convolve(np.minimum(1, env * 8), np.ones(17) / 17, mode="same")
-    mix = v[:, None] + bus * (1 - 0.52 * np.repeat(duck, 480)[: len(v), None])
-    with wave.open(str(work / "mix.wav"), "wb") as out:
-        out.setparams((2, 2, SR, 0, "NONE", ""))
-        out.writeframes((np.tanh(mix * 1.20) * 31500).astype("<i2").tobytes())

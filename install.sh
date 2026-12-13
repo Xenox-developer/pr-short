@@ -10,10 +10,10 @@ if [ -e "$dst" ] || [ -L "$dst" ]; then
   exit 1
 fi
 if [ "$(uname -s)" != Darwin ]; then
-  echo 'The default speech provider requires macOS.' >&2
+  echo 'This installer targets macOS.' >&2
   exit 1
 fi
-for tool in python3 git node npm ffmpeg ffprobe say; do
+for tool in python3 git node npm ffmpeg ffprobe say curl; do
   command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
 done
 python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else "Python 3.11+ required")'
@@ -22,6 +22,7 @@ mkdir -p "$state" "$CODEX_HOME/skills"
 python3 -m venv "$state/python"
 "$state/python/bin/python3" -m pip install --disable-pip-version-check -r requirements.txt
 npm install --prefix "$state/runtime" --ignore-scripts --no-audit --no-fund --save-exact three@0.187.0 playwright@1.62.1
+scripts/short models
 scripts/short doctor
 tmp="$(mktemp -d "$CODEX_HOME/skills/.pr-short.XXXXXXXX")"
 trap 'rm -rf -- "$tmp"' EXIT

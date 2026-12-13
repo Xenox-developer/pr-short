@@ -15,3 +15,8 @@ outputs/
 *.aiff
 *.wav
 *.npy
+
+# Local speech weights
+*.onnx
+*.pt
+voices-*.bin

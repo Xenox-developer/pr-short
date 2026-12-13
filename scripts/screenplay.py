@@ -63,8 +63,7 @@ def ask(binary, work, stage, brief, image=None):
 
 def produce(job, oid):
     cfg = short.settings()
-    if cfg["tts"]["provider"] == "local":
-        sound.local_voice(cfg)
+    sound.check_voice(cfg)
     src = source.read(job["repo"], "", commit=oid)
     if src["head"] != oid:
         raise StageError("Git revision changed")
@@ -91,7 +90,8 @@ COMMIT DATA
         if not 5 <= timing["duration"] <= 75:
             raise StageError("Check narration length")
         prompt = f"""Return {{"direction":{{"shots":[...],"sounds":[]}},"scene":"complete JavaScript module"}}
-according to the guide. Match the measured speech. Use real Three.js articulated 3D geometry with
+according to the guide. Match the measured speech. Add a few purposeful sound effects at actual contacts
+in sounds, unless effects are disabled. The score is generated locally. Audio settings: {cfg["audio"]}. Use real Three.js articulated 3D geometry with
 strong silhouettes, lighting, comic action, motivated cuts and legible tests. Code is a browser ES
 module string. No imports, fetching or external assets. Use at least one exact file from this list
 as a shot's file. Keep the top 14% free for evidence and lower quarter for captions. Leave symbol

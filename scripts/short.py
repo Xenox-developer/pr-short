@@ -16,13 +16,19 @@ import uuid
 import movie
 import sound
 import source
+import voice_models
 
 ROOT = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).resolve() / "pr-short"
 RUNTIME = ROOT / "runtime"
 CONFIG = Path(os.environ.get("PR_SHORT_SETTINGS", ROOT / "settings.json")).resolve()
 JOBS = Path(os.getenv("PR_SHORT_JOBS", Path(tempfile.gettempdir()) / "pr-short-jobs")).resolve()
 DEFAULTS = dict(
-    language="en", tts=dict(provider="local", voice=None, rate=158), width=1080, height=1920, fps=30
+    language="en",
+    audio=dict(music=True, effects=True),
+    tts=dict(provider="local", voice=None, rate=158),
+    width=1080,
+    height=1920,
+    fps=30,
 )
 
 
@@ -44,7 +50,14 @@ def settings():
     cfg = read(CONFIG) if CONFIG.exists() else json.loads(json.dumps(DEFAULTS))
     if not re.fullmatch("[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*", cfg["language"]):
         raise ValueError("Use a language tag such as en or pt-BR.")
-    if cfg["tts"]["provider"] not in ("local", "openai"):
+    # Older settings predate music and effects. Leave explicit choices intact.
+    audio = cfg.setdefault("audio", {})
+    if not isinstance(audio, dict):
+        raise ValueError("Invalid audio settings")
+    for key, default in DEFAULTS["audio"].items():
+        if not isinstance(audio.setdefault(key, default), bool):
+            raise ValueError(f"{key} must be a boolean")
+    if cfg["tts"]["provider"] not in ("local", "say", "openai"):
         raise ValueError("Unknown voice provider")
     if not 95 <= cfg["tts"]["rate"] <= 250:
         raise ValueError("Invalid speech rate")
@@ -68,8 +81,15 @@ def config(args, cfg):
         if not 95 <= args.rate <= 250:
             raise ValueError("Expected 95–250 words/minute")
         cfg["tts"]["rate"] = args.rate
-    CONFIG.parent.mkdir(parents=True, exist_ok=True)
-    write(CONFIG, cfg)
+    for key in ("music", "effects"):
+        if getattr(args, key) is not None:
+            cfg["audio"][key] = getattr(args, key) == "on"
+    if any(
+        getattr(args, name) is not None
+        for name in ("language", "provider", "voice", "rate", "music", "effects")
+    ):
+        CONFIG.parent.mkdir(parents=True, exist_ok=True)
+        write(CONFIG, cfg)
     emit(dict(settings=str(CONFIG), **cfg))
 
 
@@ -118,9 +138,12 @@ def main():
     parser = argparse.ArgumentParser()
     subs = parser.add_subparsers(dest="command", required=True)
     subs.add_parser("doctor")
+    subs.add_parser("models", help="Install or verify the pinned local speech models")
     c = subs.add_parser("config")
     c.add_argument("--language")
-    c.add_argument("--provider", choices=["local", "openai"])
+    c.add_argument("--provider", choices=["local", "say", "openai"])
+    c.add_argument("--music", choices=["on", "off"])
+    c.add_argument("--effects", choices=["on", "off"])
     c.add_argument("--voice")
     c.add_argument("--rate", type=int)
     start = subs.add_parser("begin")
@@ -139,6 +162,9 @@ def main():
             sub.add_argument("output")
     args = parser.parse_args()
     command = args.command
+    if command == "models":
+        voice_models.install()
+        return emit(dict(models=str(voice_models.MODEL_DIR), verified=list(voice_models.FILES)))
     cfg = settings()
     if command == "config":
         return config(args, cfg)
@@ -149,10 +175,10 @@ def main():
         movie.host(RUNTIME, "--check")
         if cfg["tts"]["provider"] == "openai" and not os.getenv("OPENAI_API_KEY"):
             raise ValueError("OPENAI_API_KEY unavailable. Set it or select local speech.")
-        voice = (
-            sound.local_voice(cfg) if cfg["tts"]["provider"] == "local" else "openai (key present)"
+        engine, voice = sound.check_voice(cfg)
+        return emit(
+            dict(engine=engine, voice=voice, github=bool(shutil.which("gh")), webgl=True, **cfg)
         )
-        return emit(dict(voice=voice, github=bool(shutil.which("gh")), webgl=True, **cfg))
     if command == "begin":
         if (args.pr and (args.local or args.branch or args.commit is not None)) or (
             args.base and not args.branch

@@ -8,7 +8,7 @@ import shutil
 import subprocess as sp
 from tempfile import TemporaryDirectory
 from PIL import Image, ImageDraw, ImageStat
-from sound import mix
+import soundtrack
 
 HERE = Path(__file__).resolve().parent
 
@@ -139,7 +139,10 @@ def build(work, cfg, runtime, preview):
     timeline = json.loads((work / "timing.json").read_text())
     direction = json.loads((work / "direction.json").read_text())
     shots = direction["shots"]
-    timeline["evidence"] = evidence(json.loads((work / "source.json").read_text()), shots)
+    source = json.loads((work / "source.json").read_text())
+    timeline["evidence"] = evidence(source, shots)
+    options = cfg.get("audio", dict(music=True, effects=True))
+    seed = int(source.get("digest", "0")[:8], 16)
     fps = cfg["fps"]
     total = round(timeline["duration"] * fps)
     width, height = (450, 800) if preview else (cfg["width"], cfg["height"])
@@ -160,6 +163,7 @@ def build(work, cfg, runtime, preview):
         if ids:
             checks[at] = dict(parts=ids, anchors=[])
             focus[at] = ids
+    events = soundtrack.cues(direction, timeline["duration"]) if options["effects"] else []
     if not preview:
         (work / "validated.json").unlink(missing_ok=True)
     request = dict(timing=timeline, checks=checks, frames=sorted(review) if preview else None)
@@ -210,7 +214,7 @@ def build(work, cfg, runtime, preview):
                     or abs(sum(i * j for i, j in zip(x[3:7], y[3:7]))) < 0.985
                 ):
                     warnings.append(f"Check camera jump at {b['frame'] / fps:.2f}s")
-            mix(work, direction.get("sounds", []))
+            soundtrack.mix(work, shots, events, options, seed)
             candidate = work / "candidate.mp4"
             sp.run(
                 [
