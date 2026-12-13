@@ -11,7 +11,7 @@ https://github.com/user-attachments/assets/10f55f0e-8fe6-4095-85d0-14ad06f34734
 Check the [requirements](references/runtime.md#host-requirements) before installing.
 
 ```sh
-git clone --branch add-pr-short https://github.com/Xenox-developer/pr-short.git
+git clone https://github.com/Xenox-developer/pr-short.git
 cd pr-short
 python3 install.py
 ```

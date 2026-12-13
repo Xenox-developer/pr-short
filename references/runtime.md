@@ -4,7 +4,7 @@ If you're an agent, follow [SKILL.md](../SKILL.md) to make a film in the current
 
 ## Install
 
-Use a trusted checkout of [PR Short](https://github.com/Xenox-developer/pr-short/tree/add-pr-short) to install the runtime. In commands below, `short` means `python3 -B /path/to/pr-short/scripts/pr_short.py`. Use `py -3 -B` on Windows. The Unix wrapper `scripts/short` is optional.
+Use a trusted checkout of [PR Short](https://github.com/Xenox-developer/pr-short) to install the runtime. In commands below, `short` means `python3 -B /path/to/pr-short/scripts/pr_short.py`. Use `py -3 -B` on Windows. The Unix wrapper `scripts/short` is optional.
 
 ### Host requirements
 
@@ -78,7 +78,7 @@ Each commit queues an immutable SHA and returns control to Git. Jobs run in sequ
 
 ## Mobile access
 
-The optional [workflow template](https://github.com/Xenox-developer/pr-short/blob/add-pr-short/examples/mobile.yml) lets you start a render from a browser without installing software on the device. It uses GitHub Actions minutes and a model API. No public rendering service is provided.
+The optional [workflow template](https://github.com/Xenox-developer/pr-short/blob/main/examples/mobile.yml) lets you start a render from a browser without installing software on the device. It uses GitHub Actions minutes and a model API. No public rendering service is provided.
 
 1. In a **private** GitHub repository you control, copy the template into `.github/workflows/pr-short.yml` on the default branch. The workflow checks out a pinned PR Short revision. It reads the requested GitHub diff without checking out or running the target project.
 2. Add the selected provider key from the [provider table](#one-command-rendering) in **Settings → Secrets and variables → Actions**. For `compatible` also set `PR_SHORT_BASE_URL` as a repository variable pointing to a trusted HTTPS endpoint reachable from the runner. Keep credentials out of the workflow and input fields.
