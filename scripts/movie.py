@@ -80,6 +80,14 @@ def sheet(path, frames, fps):
     board.save(path, quality=92)
 
 
+def audio_filter(frames, fps):
+    # FFmpeg 5 needs an explicit layout between loudnorm's resampler and apad.
+    return (
+        "loudnorm=I=-16:LRA=10:TP=-1.5,aresample=48000,aformat=channel_layouts=stereo,"
+        f"apad,atrim=end_sample={round(frames * 48000 / fps)},asetpts=N/SR/TB"
+    )
+
+
 def validation(path, cfg, frames):
     data = json.loads(
         sp.check_output(["ffprobe", "-v", "error", "-show_streams", "-of", "json", path])
@@ -94,7 +102,8 @@ def validation(path, cfg, frames):
         int(v["nb_frames"]),
         a["codec_name"],
         int(a["sample_rate"]),
-    ) != ("h264", cfg["width"], cfg["height"], frames, "aac", 48000):
+        int(a["channels"]),
+    ) != ("h264", cfg["width"], cfg["height"], frames, "aac", 48000, 2):
         raise ValueError("Unexpected output streams")
     if max(abs(float(s["duration"]) - frames / cfg["fps"]) for s in (v, a)) > 0.025:
         raise ValueError("Audio/video timing mismatch")
@@ -274,7 +283,7 @@ def build(work, cfg, runtime, preview):
                     "-color_trc",
                     "bt709",
                     "-af",
-                    f"loudnorm=I=-16:LRA=10:TP=-1.5,aresample=48000,apad,atrim=end_sample={round(total * 48000 / fps)},asetpts=N/SR/TB",
+                    audio_filter(total, fps),
                     "-ar",
                     "48000",
                     "-c:a",

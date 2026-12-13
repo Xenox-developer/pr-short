@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -278,3 +279,31 @@ class PortableTests(unittest.TestCase):
             short.finish(job, out)
             self.assertEqual(out.read_bytes(), b"movie")
             self.assertFalse(job.exists())
+
+    def test_ffmpeg_stereo_padding_matches_frame_count(self):
+        track = self.root / "audio.m4a"
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-nostdin",
+                "-v",
+                "error",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=400:duration=1,aformat=channel_layouts=stereo:sample_rates=48000",
+                "-af",
+                movie.audio_filter(46, 30),
+                "-c:a",
+                "aac",
+                track,
+            ],
+            check=True,
+        )
+        stream = json.loads(
+            subprocess.check_output(
+                ["ffprobe", "-v", "error", "-show_streams", "-of", "json", track]
+            )
+        )["streams"][0]
+        self.assertEqual((stream["channels"], stream["sample_rate"]), (2, "48000"))
+        self.assertAlmostEqual(float(stream["duration"]), 46 / 30, delta=0.025)
