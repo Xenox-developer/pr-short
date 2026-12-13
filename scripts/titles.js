@@ -1,5 +1,5 @@
 // Render captions after the 3D pass. Let Chromium shape Unicode and bidi text.
-export function titles(w,h,lang,cues){
+export function titles(w,h,lang,cues,proof=[]){
   const out=document.createElement('canvas');
   out.width=w; out.height=h;
   const g=out.getContext('2d',{alpha:false});
@@ -42,6 +42,25 @@ export function titles(w,h,lang,cues){
   cues.forEach(c=>layout(c.text));
   return (canvas,time)=>{
     g.drawImage(canvas,0,0);
+    const ref=proof.findLast(item=>time>=item.at);
+    if(ref){
+      g.save();
+      const unit=w/1080, y=h*.082;
+      g.font='bold '+(33*unit)+'px Menlo,monospace';
+      const text=ref.file+(ref.symbol?' / '+ref.symbol:'');
+      let label=text;
+      const prefix=ref.tag+'   ';
+      while(label.length>1&&g.measureText(prefix+label).width>w*.818)label=label.slice(1);
+      if(label!==text)label='…'+label;
+      const len=g.measureText(prefix+label).width;
+      const left=w*.5-len/2;
+      g.fillStyle='rgba(8,19,30,.91)';
+      g.beginPath();g.roundRect(left-21*unit,y-34*unit,len+42*unit,68*unit,17*unit);g.fill();
+      g.textBaseline='middle';g.textAlign='left';g.direction='ltr';
+      g.fillStyle='#73edca';g.fillText(ref.tag,left,y);
+      g.fillStyle='#fff9eb';g.fillText(label,left+g.measureText(prefix).width,y);
+      g.restore();
+    }
     const cue=cues.find(c=>time>=c.start && time<c.end);
     if(cue){
       const {rows,font,size,width}=layout(cue.text);

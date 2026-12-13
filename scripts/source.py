@@ -51,7 +51,7 @@ def names_for_header(first):
         return None
 
 
-def read(repo, target, base=None):
+def read(repo, target, base=None, *, commit=None):
     repo = Path(repo).resolve()
     env = dict(
         os.environ,
@@ -93,7 +93,82 @@ def read(repo, target, base=None):
             return
         files.append((name, clean(patch)))
 
-    if target in ("--local", "--branch"):
+    def add_diff(patch):
+        nonlocal skipped
+        for chunk in re.split(r"(?m)^diff --git ", patch)[1:]:
+            first = chunk.split("\n", 1)[0]
+            paths = names_for_header(first)
+            if not paths or SKIP.search(paths[0]) or SENSITIVE.search(paths[0]):
+                skipped += 1
+                continue
+            add(paths[1], "diff --git " + chunk)
+
+    if commit is not None:
+        if target or base or not commit:
+            raise ValueError("Select exactly one commit or another change source.")
+        github = re.fullmatch(
+            r"(?:https://github\.com/([\w.-]+/[\w.-]+)/commit/|([\w.-]+/[\w.-]+)@)([a-fA-F0-9]{7,40})/?(?:[?#].*)?",
+            commit,
+        )
+        if github:
+            slug = github[1] or github[2]
+            if any(part in (".", "..") for part in slug.split("/")):
+                raise ValueError("Invalid repository name")
+            oid = github[3].lower()
+            pages = json.loads(
+                call(
+                    "gh", "api", "--paginate", "--slurp", f"repos/{slug}/commits/{oid}?per_page=100"
+                )
+            )
+            info = pages[0]
+            head = info["sha"]
+            if not head.startswith(oid) or any(row["sha"] != head for row in pages):
+                raise ValueError("Commit identity changed while reading GitHub")
+            parents = [row["sha"] for row in info["parents"]]
+            message = info["commit"]["message"]
+            meta = {"url": f"https://github.com/{slug}/commit/{head}"}
+            count = 0
+            for page in pages:
+                for file in page.get("files", []):
+                    count += 1
+                    if SKIP.search(file.get("previous_filename", "")) or not file.get("patch"):
+                        skipped += 1
+                        continue
+                    add(file["filename"], file["patch"])
+            if count >= 3000:
+                raise ValueError("Large commit. Select the local commit for a complete comparison.")
+        else:
+            if not re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9._/^~-]*", commit) or ".." in commit:
+                raise ValueError("Use a local revision, GitHub commit URL, or owner/repo@SHA")
+            head = call("git", "rev-parse", "--verify", "--end-of-options", commit + "^{commit}")
+            header = call("git", "cat-file", "commit", head).split("\n\n", 1)[0]
+            parents = re.findall(r"^parent ([a-f0-9]{40,64})$", header, re.M)
+            message = call("git", "show", "--no-patch", "--format=%B", head)
+            before = parents[0] if parents else call("git", "hash-object", "-t", "tree", "--stdin")
+            patch = call(
+                "git",
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--no-color",
+                "--no-renames",
+                "-U3",
+                before,
+                head,
+                "--",
+            )
+            add_diff(patch)
+            meta = {}
+        title, _, body = clean(message).partition("\n")
+        meta.update(
+            mode="commit",
+            head=head,
+            base=parents[0] if parents else None,
+            parents=parents,
+            title=title,
+            body=body.strip()[:5000],
+        )
+    elif target in ("--local", "--branch"):
         repo = Path(call("git", "rev-parse", "--show-toplevel"))
         head = call("git", "rev-parse", "--verify", "HEAD", optional=True)
         if call("git", "ls-files", "-u"):
@@ -196,13 +271,7 @@ def read(repo, target, base=None):
             head=info["headRefOid"],
             base=info["baseRefOid"],
         )
-        for chunk in re.split(r"(?m)^diff --git ", patch)[1:]:
-            first = chunk.split("\n", 1)[0]
-            paths = names_for_header(first)
-            if not paths or SKIP.search(paths[0]) or SENSITIVE.search(paths[0]):
-                skipped += 1
-                continue
-            add(paths[1], "diff --git " + chunk)
+        add_diff(patch)
     if not files:
         raise ValueError("No usable changes in this source. Nothing to render.")
     limit = 100000

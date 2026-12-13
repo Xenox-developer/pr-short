@@ -3,4 +3,8 @@ set -eu
 here="$(cd "$(dirname "$0")" && pwd)"
 py="${CODEX_HOME:-$HOME/.codex}/pr-short/python/bin/python3"
 if [ ! -x "$py" ]; then py=python3; fi
+if [ "${1:-}" = auto ]; then
+  shift
+  exec "$py" -B "$here/autocommit.py" "$@"
+fi
 exec "$py" -B "$here/short.py" "$@"

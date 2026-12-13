@@ -108,10 +108,38 @@ def validation(path, cfg, frames):
     )
 
 
+def evidence(source, shots):
+    """Derive the visible reference from the actual diff, not from generated text."""
+    result = []
+    files = {f["path"]: f["patch"] for f in source["files"]}
+    mode = source["mode"]
+    tag = (
+        "#" + str(source["number"])
+        if mode == "pr"
+        else source["head"][:8]
+        if mode == "commit"
+        else mode
+    )
+    for shot in shots:
+        name = shot.get("file")
+        if not name:
+            continue
+        if name not in files:
+            raise ValueError(f"Unknown evidence path: {name}")
+        symbol = shot.get("symbol", "")
+        if symbol and (len(symbol) > 34 or symbol not in files[name] or "\n" in symbol):
+            raise ValueError(f"Symbol missing from patch for {name}: {symbol}")
+        result.append(dict(at=shot["at"], tag=tag, file=name, symbol=symbol))
+    if (mode == "commit" or source.get("review")) and not result:
+        raise ValueError("A review needs a shot with a real file path from source.json")
+    return result
+
+
 def build(work, cfg, runtime, preview):
     timeline = json.loads((work / "timing.json").read_text())
     direction = json.loads((work / "direction.json").read_text())
     shots = direction["shots"]
+    timeline["evidence"] = evidence(json.loads((work / "source.json").read_text()), shots)
     fps = cfg["fps"]
     total = round(timeline["duration"] * fps)
     width, height = (450, 800) if preview else (cfg["width"], cfg["height"])

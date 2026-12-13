@@ -129,7 +129,9 @@ def main():
     m = start.add_mutually_exclusive_group()
     m.add_argument("--branch", action="store_true")
     m.add_argument("--local", action="store_true")
+    m.add_argument("--commit", nargs="?", const="HEAD", metavar="REVISION")
     start.add_argument("--base")
+    start.add_argument("--review", action="store_true")
     for cmd in ["voice", "preview", "render", "finish", "discard"]:
         sub = subs.add_parser(cmd)
         sub.add_argument("job", type=Path)
@@ -152,13 +154,23 @@ def main():
         )
         return emit(dict(voice=voice, github=bool(shutil.which("gh")), webgl=True, **cfg))
     if command == "begin":
-        if (args.pr and (args.local or args.branch)) or (args.base and not args.branch):
+        if (args.pr and (args.local or args.branch or args.commit is not None)) or (
+            args.base and not args.branch
+        ):
             parser.error("Choose one source. --base requires --branch.")
+        if args.pr and (
+            "/commit/" in args.pr
+            or "@" in args.pr
+            or (re.fullmatch("[0-9a-fA-F]{7,64}", args.pr) and not args.pr.isdecimal())
+        ):
+            args.commit, args.pr = args.pr, ""
         src = source.read(
             args.repo,
             "--local" if args.local else "--branch" if args.branch else args.pr,
             args.base,
+            commit=args.commit,
         )
+        src["review"] = args.review or src["mode"] == "commit"
         JOBS.mkdir(parents=True, exist_ok=True, mode=0o700)
         work = JOBS / uuid.uuid4().hex
         work.mkdir(mode=0o700)

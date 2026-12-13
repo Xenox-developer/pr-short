@@ -55,7 +55,7 @@ async function capture() {
       const {monitor} = await import('/monitor.mjs');
       const {passes} = await import('/passes.mjs');
       const watch = monitor(renderer, THREE, true, passes(THREE,renderer,renderer.render.bind(renderer)),false);
-      const compose=(await import('/titles.mjs')).titles(w,h,timing.language,timing.cues);
+      const compose=(await import('/titles.mjs')).titles(w,h,timing.language,timing.cues,timing.evidence);
       const module = await import('/scene.mjs');
       const frame = module.createScene(THREE, renderer, timing);
       return async ({time,query}) => {

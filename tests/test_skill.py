@@ -13,6 +13,8 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 
 import short
+import movie
+import autocommit
 import sound
 import source
 
@@ -21,7 +23,7 @@ class SkillTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         self.repo = self.root / "example"
         self.repo.mkdir()
         self.git("init", "-q", "-b", "main")
@@ -71,6 +73,73 @@ class SkillTests(unittest.TestCase):
         data = source.read(self.repo, "--local")
         self.assertEqual([f["path"] for f in data["files"]], ["shop.py"])
         self.assertIn("Binary files", data["files"][0]["patch"])
+
+    def test_commit_ignores_newer_edits_and_untracked_files(self):
+        (self.repo / "shop.py").write_text("stock = 22\n")
+        self.git("commit", "-qam", "Increase stock")
+        head = self.git("rev-parse", "HEAD").decode().strip()
+        (self.repo / "shop.py").write_text("stock = 33\n")
+        self.git("commit", "-qam", "Update later")
+        (self.repo / "shop.py").write_text("stock = 44\n")
+        (self.repo / "new.py").write_text("stock = 55\n")
+        doc = source.read(self.repo, "", commit=head[:9])
+        self.assertEqual(doc["head"], head)
+        self.assertEqual(doc, source.read(self.repo, "", commit="HEAD~1"))
+        self.assertEqual(len(doc["files"]), 1)
+        self.assertIn("+stock = 22", doc["files"][0]["patch"])
+        self.assertNotIn("stock = 33", str(doc))
+        self.assertNotIn("stock = 44", str(doc))
+
+    def test_root_commit_and_review_labels(self):
+        doc = source.read(self.repo, "", commit="HEAD")
+        self.assertIsNone(doc["base"])
+        shot = {"at": 0, "file": "shop.py", "symbol": "stock"}
+        self.assertEqual(movie.evidence(doc, [shot])[0]["tag"], doc["head"][:8])
+        for bad in [{}, dict(shot, file="ghost.py"), dict(shot, symbol="refund")]:
+            with self.assertRaises(ValueError):
+                movie.evidence(doc, [bad])
+
+    def test_merge_uses_first_parent(self):
+        self.git("switch", "-qc", "feature")
+        (self.repo / "tip.py").write_text("tip = 10\n")
+        self.git("add", "tip.py")
+        self.git("commit", "-qm", "Side change")
+        self.git("switch", "-q", "main")
+        self.git("merge", "--no-ff", "-qm", "Merge feature", "feature")
+        doc = source.read(self.repo, "", commit="HEAD")
+        self.assertEqual(len(doc["parents"]), 2)
+        self.assertEqual(doc["base"], self.git("rev-parse", "HEAD^1").decode().strip())
+        self.assertEqual([x["path"] for x in doc["files"]], ["tip.py"])
+
+    def test_remote_commit_does_not_depend_on_checkout(self):
+        sha = "abcdef12" * 5
+        row = dict(
+            sha=sha,
+            parents=[{"sha": "b" * 40}],
+            commit={"message": "Prevent duplicate orders"},
+            files=[dict(filename="cart.py", patch="@@ -0,0 +1 @@\n+if submitted: return")],
+        )
+        with patch.object(
+            source.sp,
+            "run",
+            return_value=subprocess.CompletedProcess([], 0, json.dumps([row]).encode(), b""),
+        ) as gh:
+            a = source.read(self.root, "", commit="https://github.com/team/shop/commit/" + sha)
+            b = source.read(self.root, "", commit="team/shop@" + sha[:8])
+            self.assertEqual(a, b)
+            self.assertTrue(all(call.args[0][:2] == ("gh", "api") for call in gh.call_args_list))
+            with self.assertRaisesRegex(ValueError, "identity changed"):
+                source.read(self.root, "", commit="team/shop@bbbbbbb")
+
+    def test_foreign_hook_is_untouched(self):
+        hook = self.repo / ".git" / "hooks" / "post-commit"
+        hook.write_text("#!/bin/sh\necho mine\n")
+        before = hook.read_bytes()
+        with patch.object(autocommit.sp, "run", return_value=subprocess.CompletedProcess([], 1)):
+            with self.assertRaisesRegex(ValueError, "Existing post-commit"):
+                autocommit.configure(self.repo, hook, self.root / "state", None)
+        self.assertEqual(hook.read_bytes(), before)
+        self.assertFalse(autocommit.owned(hook, self.root / "state"))
 
     def test_empty_input(self):
         with self.assertRaisesRegex(ValueError, "No usable changes"):
