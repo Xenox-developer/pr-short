@@ -1,17 +1,23 @@
 # PR Short
 
-Turn a GitHub pull request or local Git changes into a short animated film in Codex.
+PR Short turns a commit, pull request or local diff into a narrated 3D cartoon. File names appear on screen so you know where to start reading the code.
 
-A robot packs an order. Two parcels roll off the belt. The robot catches one, reaches for the second and waits. A narrator explains why a double click now places just one order.
+https://github.com/user-attachments/assets/10f55f0e-8fe6-4095-85d0-14ad06f34734
 
-PR Short builds stories like this from code changes. Codex writes the story and a Three.js scene. A local renderer adds narration and captions, then exports one vertical MP4.
+*Nell’s Double Feature* · English · 0:41 · [Download MP4](https://github.com/Xenox-developer/pr-short/raw/0220ff4f147eb2279a7aa8dce98971538b2a033a/examples/pr-short-demo-en.mp4)
 
-**[Browse the first implementation and installation guide](https://github.com/Xenox-developer/pr-short/tree/add-pr-short)** · [Pull requests](https://github.com/Xenox-developer/pr-short/pulls)
+## Install
 
-```text
-$pr-short https://github.com/owner/repo/pull/42
-$pr-short --local
-$pr-short --branch
+Check the [requirements](references/runtime.md#host-requirements) before installing.
+
+```sh
+git clone https://github.com/Xenox-developer/pr-short.git
+cd pr-short
+python3 install.py
 ```
 
-The first release targets macOS. English narration uses the system voice by default.
+## Example
+
+> Use pr-short to show me what changed in PR #42. Can a double click still place two orders?
+
+**For agents**<br>See the [agent guide](references/runtime.md) for setup, model selection and post-commit hooks.

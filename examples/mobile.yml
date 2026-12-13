@@ -1,0 +1,87 @@
+name: PR Short
+"on":
+  workflow_dispatch:
+    inputs:
+      source:
+        description: GitHub PR or commit URL
+        type: string
+        required: true
+      agent:
+        description: Screenwriter
+        type: choice
+        options: [openai, anthropic, gemini, compatible]
+        required: true
+      model:
+        description: Model ID supported by the selected provider
+        type: string
+        required: true
+      language:
+        description: Language tag
+        type: string
+        default: en
+        required: true
+      vision:
+        description: Send the preview JPEG for visual review
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  film:
+    if: github.event.repository.private && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PR_SHORT_SOFTWARE_GL: "1"
+    steps:
+      - name: Validate source and provider
+        env:
+          SOURCE: ${{ inputs.source }}
+          AGENT: ${{ inputs.agent }}
+        run: |
+          [[ "$SOURCE" =~ ^https://github\.com/[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+/(pull/[0-9]+|commit/[a-fA-F0-9]{7,40})/?$ ]]
+          [[ "$AGENT" =~ ^(openai|anthropic|gemini|compatible)$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Xenox-developer/pr-short
+          ref: c085c5b5fc174b16cea7695137245899ce9d237b
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Prepare CPU renderer
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg espeak-ng fonts-noto-core fonts-noto-cjk
+          python3 install.py --target runtime
+      - name: Generate the review
+        env:
+          SOURCE: ${{ inputs.source }}
+          AGENT: ${{ inputs.agent }}
+          MODEL: ${{ inputs.model }}
+          VOICE_LANGUAGE: ${{ inputs.language }}
+          VISION: ${{ inputs.vision }}
+          GH_TOKEN: ${{ github.token }}
+          OPENAI_API_KEY: ${{ inputs.agent == 'openai' && secrets.OPENAI_API_KEY || '' }}
+          ANTHROPIC_API_KEY: ${{ inputs.agent == 'anthropic' && secrets.ANTHROPIC_API_KEY || '' }}
+          GEMINI_API_KEY: ${{ inputs.agent == 'gemini' && secrets.GEMINI_API_KEY || '' }}
+          PR_SHORT_API_KEY: ${{ inputs.agent == 'compatible' && secrets.PR_SHORT_API_KEY || '' }}
+          PR_SHORT_BASE_URL: ${{ vars.PR_SHORT_BASE_URL }}
+        run: |
+          vision=--no-vision
+          if [[ "$VISION" == true ]]; then vision=--vision; fi
+          python3 scripts/pr_short.py run "$SOURCE" --agent="$AGENT" --model="$MODEL" \
+            --language="$VOICE_LANGUAGE" "$vision" --output review.mp4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-short
+          path: review.mp4
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0

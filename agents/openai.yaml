@@ -1,0 +1,4 @@
+interface:
+  display_name: "PR Short"
+  short_description: "Создаёт 3D-шортс по GitHub PR или изменениям в Git"
+  default_prompt: "Используй $pr-short, чтобы создать мультфильм по PR текущей ветки."
