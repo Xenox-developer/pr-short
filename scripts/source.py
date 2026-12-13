@@ -86,7 +86,7 @@ def read(repo, target, base=None):
             or SKIP.search(name)
             or SENSITIVE.search(name)
             or "\0" in patch
-            or "Binary files " in patch
+            or re.search(r"(?m)^(?:Binary files .+ differ|GIT binary patch)$", patch)
             or not patch.strip()
         ):
             skipped += 1

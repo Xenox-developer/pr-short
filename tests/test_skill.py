@@ -64,6 +64,14 @@ class SkillTests(unittest.TestCase):
         self.assertNotIn("should stay private", str(branch))
         self.assertEqual(before, self.git("status", "--porcelain"))
 
+    def test_binary_notice_in_source_text_is_not_a_binary_patch(self):
+        (self.repo / "shop.py").write_text('message = "Binary files a/test and b/test differ"\n')
+        (self.repo / "image.dat").write_bytes(b"\x00\x01")
+        self.git("add", "image.dat")
+        data = source.read(self.repo, "--local")
+        self.assertEqual([f["path"] for f in data["files"]], ["shop.py"])
+        self.assertIn("Binary files", data["files"][0]["patch"])
+
     def test_empty_input(self):
         with self.assertRaisesRegex(ValueError, "No usable changes"):
             source.read(self.repo, "--local")
