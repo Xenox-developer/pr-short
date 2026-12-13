@@ -1,106 +1,130 @@
 # PR Short
 
-Review a Git commit, pull request or local changes through a narrated 3D cartoon in Codex.
+Turn a commit, pull request or working diff into **one narrated 3D cartoon for code review**. A double click sends two parcels down a belt. The clerk catches one, reaches again and waits. The narrator explains which check now prevents a duplicate order, and what the reviewer should test next.
 
-A robot packs an order. Two parcels roll off the belt. The robot catches one, reaches for the second and waits. A narrator explains why a double click now places just one order.
-
-PR Short finds a story in a code change. Codex writes an original Three.js scene, times the action to the recorded narration and checks the keyframes. You get **one vertical MP4** with captions, local narration, an original score and timed sound effects.
+Your agent writes the story and a Three.js scene. PR Short records narration, measures the timing, renders the animation and checks the result. The MP4 includes captions, a local score, sound effects and a file or symbol from the patch.
 
 | Picture | Sound | Typical length |
 | --- | --- | --- |
 | 1080 × 1920 · 30 fps · H.264 | Stereo AAC · 48 kHz | 30–45 seconds |
 
-## Install on macOS
+## Choose your setup
 
-Tested on Apple Silicon with Python 3.12. You need Codex, Git, curl, Python 3.11 or newer with compatible PyTorch and ONNX Runtime wheels, Node.js 20 or newer with npm, FFmpeg with libx264 and FFprobe, and Chrome with WebGL2. To read GitHub PRs, install the GitHub CLI and sign in with `gh auth login`. Local Git modes work without GitHub.
+| What you use | How to start |
+| --- | --- |
+| Codex, Claude Code, Gemini CLI or another [Agent Skills](https://agentskills.io/specification) host | [Install](#install) once. Ask your current agent to use PR Short. No extra model key is needed. |
+| An agent with terminal and file tools, without skill discovery | Install the runtime and have the agent follow [SKILL.md](SKILL.md). |
+| OpenAI, Anthropic, Google, local Meta Llama or another service | [Choose a provider](#standalone-generation) for `run` or `auto enable`. |
+| A chat that only sends text | Use `--agent paste` on a rendering host. Exchange prompts and JSON with the chat manually. |
+| A phone, tablet or locked-down computer | Use the [browser workflow](#phone-or-tablet) in a private repository. GitHub hosts the renderer. |
+
+## Install
+
+Use a macOS, Linux or Windows computer with Python 3.11+ (3.12 recommended), venv, Node.js 20+ and npm, Git, curl, FFmpeg with libx264, FFprobe, and Chrome or Chromium with WebGL2 and sandboxing. The architecture must support the Python packages in [requirements.txt](requirements.txt). For GitHub URLs and PRs also install `gh` and authenticate it. Other sources work offline after setup when the authoring agent is local.
 
 ```sh
 git clone --branch add-pr-short https://github.com/Xenox-developer/pr-short.git
 cd pr-short
-./install.sh
+python3 install.py
+python3 scripts/pr_short.py doctor
 ```
 
-The installer creates a Python environment, installs Three.js and Playwright, downloads about 501 MB of speech models, verifies their SHA-256 checksums, checks the browser and voice, then copies the skill into `$CODEX_HOME/skills/pr-short`. The default Codex home is `~/.codex`. An existing skill is left untouched. If Chrome is installed elsewhere, set `CHROME_BIN` to its executable.
+On Windows use `py -3` in place of `python3`. Choose **one** installation command. Restart or reload your agent's skill list if necessary.
 
-## Make a film
-
-Enter one of these prompts **in Codex**. Try `$pr-short --commit` right after a commit, or paste a teammate’s GitHub commit link. Each review covers one revision, even if your working tree has moved on.
-
-| Prompt | Source |
+| Command | Destination |
 | --- | --- |
-| `$pr-short --commit` | Latest commit, pinned to its SHA |
-| `$pr-short --commit HEAD~2` | A specific revision, tag or SHA in the current repository |
-| `$pr-short https://github.com/owner/repo/commit/abc1234` | Any accessible GitHub commit, including another author's |
-| `$pr-short --commit owner/repo@abc1234` | The same GitHub commit in short form |
-| `$pr-short https://github.com/owner/repo/pull/42` | GitHub pull request by URL |
-| `$pr-short 42` | Pull request in the current repository |
-| `$pr-short` | Pull request for the current branch |
-| `$pr-short --local` | Staged, unstaged and new non-ignored files |
-| `$pr-short --branch` | Net changes since the branch split from the default branch, including local edits |
+| `python3 install.py` | `~/.agents/skills/pr-short` |
+| `python3 install.py --target codex` | `$CODEX_HOME/skills/pr-short`, normally `~/.codex/skills/pr-short`. The existing `./install.sh` shortcut still works. |
+| `python3 install.py --target claude` | `~/.claude/skills/pr-short` for [Claude Code](https://code.claude.com/docs/en/skills) |
+| `python3 install.py --target gemini` | `~/.gemini/skills/pr-short` for [Gemini CLI](https://geminicli.com/docs/cli/skills/) |
+| `python3 install.py --skills-dir "/path/to/skills"` | A custom host's skill directory |
+| `python3 install.py --target runtime` | Dependencies only. Use the clone as a standalone tool. |
 
-For a different base, use `$pr-short --branch --base origin/develop`. You can include direction in the same prompt, such as “Make it a silent-film sight gag with a deadpan narrator.”
+The installer sets up isolated Python and Node dependencies, verifies about 501 MB of speech weights by SHA-256, checks WebGL and the selected voice, then registers the skill. It leaves existing skill folders untouched. To register another host against the same runtime, add `--register-only`. Use `--chromium` to download a browser if needed. Try `PR_SHORT_SOFTWARE_GL=1` on machines without a GPU. See [runtime setup and troubleshooting](references/runtime.md) for shared settings, paths and prerequisites.
 
-Codex authors the animation. The bundled scripts collect evidence, synthesize speech, render frames in Chromium and encode the MP4. The preview checks the first frame, key action and last frame of each shot. A completed export removes its temporary project, so request changes before the final export if you need to keep the same scene.
+## Ask your agent
 
-## Follow the code
+Try “Use pr-short to explain my latest commit in Russian. Show what happens on a second click.” The agent should read the patch and direct the scene itself. Use `$pr-short` in Codex, or the skill invocation supported by your host.
 
-Commit reviews show what changed for a concrete input, reference a file or symbol from the actual patch, and end with a test or a question for the reviewer. Ask for `$pr-short 42 --review` to apply the same treatment to a PR. The small label at the top points to the source behind a shot.
+| Request | Change source |
+| --- | --- |
+| `pr-short --commit` | Latest commit, pinned to its SHA |
+| `pr-short --commit HEAD~2` | One revision, tag or SHA by any author |
+| `pr-short https://github.com/owner/repo/commit/abc1234` | Accessible GitHub commit, also accepted as `owner/repo@abc1234` |
+| `pr-short https://github.com/owner/repo/pull/42` | Published pull request |
+| `pr-short 42` or `pr-short` | PR number or current branch's PR |
+| `pr-short --local` | Staged, unstaged and new non-ignored files |
+| `pr-short --branch` | Net changes from the merge base including working edits. Optional `--base origin/develop` |
+| `pr-short --patch change.diff` | A saved Git diff, including one exported from GitLab, Bitbucket or a local repo |
 
-A merge is compared with its first parent and a root commit with an empty tree. PRs use the published diff. The local modes read the checkout without modifying the index. Some files and very large patches may be omitted. Inspect the diff and run relevant tests before deciding whether to merge.
+Commit reviews compare with the first parent, or the empty tree for an initial commit. Add `--review` to request the same evidence for other inputs. Each review aims to explain the old and new behavior with an example and a test or question. Check the actual diff and run relevant tests before deciding whether to merge.
+
+## Standalone generation
+
+Run these examples from the clone. Point `--repo` at the project to review. Replace `MODEL_ID` with a model your provider supports. Choose one that can produce a complete Three.js module and follow a JSON contract.
+
+```sh
+python3 scripts/pr_short.py run --repo /path/to/project --commit --agent codex --output review.mp4
+python3 scripts/pr_short.py run --patch change.diff --agent ollama --model MODEL_ID --output local.mp4
+python3 scripts/pr_short.py run --repo /path/to/project --local --agent paste --language ru --output story.mp4
+```
+
+| `--agent` | Configuration |
+| --- | --- |
+| `codex` | Signed-in Codex CLI |
+| `openai` | `--model MODEL_ID` and `OPENAI_API_KEY` for [Chat Completions](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create) |
+| `anthropic` | `--model MODEL_ID` and `ANTHROPIC_API_KEY` for [Claude Messages](https://platform.claude.com/docs/en/api/messages/create) |
+| `gemini` | `--model MODEL_ID` and `GEMINI_API_KEY` for [Gemini](https://ai.google.dev/gemini-api/docs/openai) |
+| `ollama` | `--model MODEL_ID` served by local [Ollama](https://docs.ollama.com/openai), including installed Meta Llama models |
+| `compatible` | `--model MODEL_ID`, `PR_SHORT_BASE_URL` such as `http://127.0.0.1:8000/v1` and optional `PR_SHORT_API_KEY` |
+| `command` | `--executable /path/to/trusted-adapter.py` using the [JSON protocol](references/runtime.md#custom-agent-protocol) |
+| `paste` | Open each printed prompt file, share it with a chat, paste back the JSON and enter `END` on its own line. No automated API call. |
+
+A selected provider receives the filtered diff, timing and scene prompts. Multimodal review also sends a preview JPEG. Use `--no-vision` for text-only agents. JPEG review defaults off for Ollama, compatible endpoints and paste mode. Use `--vision` to enable it. Automatic frame, timing and media checks run in either case. The collector skips common credential files and redacts some sensitive lines. It can miss secrets and omit large files. Inspect sensitive changes before sharing. Only use trusted agents, adapters and rendering hosts.
+
+## Phone or tablet
+
+The optional [workflow template](examples/mobile.yml) lets you start a render from a browser without installing software on the device. It uses GitHub Actions minutes and a model API. No public rendering service is provided.
+
+1. In a **private** GitHub repository you control, copy the template into `.github/workflows/pr-short.yml` on the default branch. The workflow checks out a pinned PR Short revision. It reads the requested GitHub diff without checking out or running the target project.
+2. Add the selected provider key from the table above in **Settings → Secrets and variables → Actions**. For `compatible` also set `PR_SHORT_BASE_URL` as a repository variable pointing to a trusted HTTPS endpoint reachable from the runner. Keep credentials out of the workflow and input fields.
+3. In the mobile browser open **Actions → PR Short → Run workflow** on the default branch. Paste a GitHub PR or commit URL, select the provider, enter the model ID and language tag, then run. Download the `pr-short` artifact containing only `review.mp4`. The requested retention is one day.
+
+Use a public GitHub URL or a change that the workflow repository's read-only token can access. Repository readers can see run metadata, logs and artifacts. The provider receives the review content. Grant workflow access only to trusted collaborators. See [GitHub's manual run instructions](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
 
 ## Optional automatic reviews
 
-Automatic generation is off by default. Sign in to the Codex CLI and open the primary checkout of a project. Ask Codex for `$pr-short auto enable` or run the following in a terminal in that project.
+Run the following commands **from the primary checkout of the project to watch**, using the absolute path to the installed script. Choose an unattended agent from the table.
 
 ```sh
-tool="${CODEX_HOME:-$HOME/.codex}/skills/pr-short/scripts/short"
-"$tool" auto enable
-"$tool" auto status
-"$tool" auto disable
+python3 /path/to/pr-short/scripts/pr_short.py auto enable --agent ollama --model MODEL_ID
+python3 /path/to/pr-short/scripts/pr_short.py auto status
+python3 /path/to/pr-short/scripts/pr_short.py auto disable
 ```
 
-These commands respectively opt in, inspect the queue and opt out. Enabling installs a repository-local Git `post-commit` hook. It leaves existing hooks and custom hook paths alone. Each local post-commit event queues an immutable SHA, then immediately returns control to Git. A background worker processes that repository’s jobs in order. Disabling removes this hook and drops pending tickets. A running job can finish.
-
-Each review uses your Codex allowance. Filtered commit content and preview frames are sent to Codex for writing and visual review. Rendering and default speech stay local. Optional paid speech also applies to automatic jobs. Enable this only in projects whose changes can be sent to Codex. The hook does not upload movies, modify commits or post comments.
-
-Find videos under `~/Movies/PR Short/<project>-<id>/<SHA>.mp4` or specify `auto enable --output /absolute/path` outside the repository. Use `auto status` for the precise path, pending jobs and failed SHAs. To retry one manually, use `$pr-short --commit SHA`.
+Opt-in is per repository. A bare `auto enable` keeps the Codex CLI default. Each local commit queues a pinned SHA in the background. The selected agent receives each filtered change and can incur usage costs. The hook stores no provider keys. Ensure the process running Git can read the required environment variables. The default destination is `~/Movies/PR Short/<project>-<id>/<SHA>.mp4`. Use `auto enable --output DIR` for another directory outside the checkout. Existing hooks and custom hook paths are left untouched. Disabling drops pending jobs and allows an active render to finish.
 
 ## Narration, music and effects
 
-English is the default. Changing the language updates the narrator, captions and in-scene text for both manual and automatic reviews. Local narration never requires a speech API. The installer stores models in `$CODEX_HOME/pr-short/models` outside the repository. See the upstream projects for model terms.
+English is the default. `config --language ru` changes future films. The one-off `run --language ru` flag preserves the saved preference. Each film uses one language for voice, captions and in-scene text.
 
 | Language | Default local narrator |
 | --- | --- |
-| English, including regional tags | [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) via [ONNX](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0), `bm_george` |
-| Russian, including regional tags | [Silero](https://github.com/snakers4/silero-models#text-to-speech), `v5_6_ru`, `aidar` |
-| Other languages | An installed macOS `say` voice for the selected language |
-
-Ask Codex to change PR Short settings or run these examples from the clone. Each change persists.
+| English | [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M) via [ONNX](https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0), `bm_george` |
+| Russian | [Silero](https://github.com/snakers4/silero-models#text-to-speech), `v5_6_ru`, `aidar` |
+| Other supported languages | Matching macOS `say` voice or eSpeak NG on PATH on Linux and Windows |
 
 ```sh
-scripts/short config --language ru
-scripts/short config --language en --voice auto
-scripts/short config --music off --effects on
-scripts/short config --music on --effects on
-scripts/short doctor
+python3 scripts/pr_short.py config --language ru --voice xenia
+python3 scripts/pr_short.py config --language en --voice auto
+python3 scripts/pr_short.py config --music off --effects on
+python3 scripts/pr_short.py config --music on --effects on
 ```
 
-With `--provider local`, set `--voice af_heart` for another English voice or `--voice xenia` for another Russian voice. A saved macOS voice remains active until you switch languages or choose `--voice auto`. Use `--provider say` for system speech, or `--provider local --voice auto` to restore automatic selection. Run `scripts/short models` to verify or restore missing models. If local speech is unavailable, the job stops with an error.
-
-Music and effects start enabled. The mixer fits a score to the cut, plays scene cues such as paper, clicks, projector noise and applause, and lowers the background during speech. Without explicit cues it places light accents on action beats. The [directing guide](references/directing.md) covers timing and pronunciation.
-
-**Optional paid speech.** Set `OPENAI_API_KEY` in the environment and run `scripts/short config --provider openai` to send narration lines and voice instructions to OpenAI TTS. Switch back with `scripts/short config --provider local`. The renderer does not use a paid video API.
-
-## Data and review
-
-Codex reads the selected changes. The collector skips common credential files and build products, redacts some sensitive lines, and flags truncated sources. Review the intended scope before using private code. The scene runs with network access blocked. The skill neither posts to the PR nor uploads the finished movie.
-
-Settings and runtime dependencies live under `$CODEX_HOME/pr-short`. See [the skill](SKILL.md), [scene format](references/directing.md) and [runtime notes](references/runtime.md) for details. The renderer includes camera and visibility checks adapted from blenderAgent.
+Music and effects start enabled. The mixer times the score to the cut and lowers the background during speech. The [directing guide](references/directing.md) covers pronunciation and cue timing. Optional `config --provider openai` sends lines and voice parameters to paid OpenAI speech using `OPENAI_API_KEY`. The agent choice never changes speech providers. Restore local speech with `config --provider local --voice auto`.
 
 ## Tests
 
-```sh
-"${CODEX_HOME:-$HOME/.codex}/pr-short/python/bin/python3" -m unittest discover -s tests -v
-```
+Use the runtime's Python interpreter under `PR_SHORT_HOME` or the detected runtime directory, normally `~/.pr-short`. Run `python -m unittest discover -s tests -v` in that environment. Set `PR_SHORT_TEST_MODELS=1` to exercise real local narration. The suite uses disposable Git repositories and simulated model APIs.
 
-The tests use disposable Git repositories and simulated API responses. Set `PR_SHORT_TEST_MODELS=1` to also synthesize both narrators using the installed models. The tests do not spend speech credits.
+The renderer adapts timing, visibility and camera checks from blenderAgent. Generated scenes run in sandboxed offline Chromium. A successful export removes its temporary project and preserves any existing video at the target path.
