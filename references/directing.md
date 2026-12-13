@@ -1,10 +1,10 @@
-# От изменения к сцене
+# Direct a code change
 
-Используй приёмы режиссуры из blenderAgent. Изменение кода определяет причинную связь, а характер героя определяет комедию. Придумай место, цель, препятствие и неожиданную реакцию. Например, защита от дублей может стать историей о роботе, который после двойного клика ловит первую посылку и напрасно тянется за второй. Каждый раз выбирай подходящий образ. Не пересказывай список файлов. В финале рассказчик коротко связывает развязку с фактическим изменением.
+Give an original character a goal, an obstacle and a surprising reaction. Let the change drive the cause and effect. For duplicate prevention a clerk might catch the first parcel after a double click, then reach for a second parcel that never arrives. Choose a fresh setting and character for each review. End by connecting the visual payoff to the actual change.
 
-## Сначала запиши рассказчика
+## Record narration first
 
-Сохрани в `narration.json` объект следующей формы. Здесь и далее показаны короткие фрагменты схемы. Напиши собственный полноценный сюжет.
+Write the object itself in `narration.json`. The examples below show only fragments of a story.
 
 ```json
 {
@@ -17,13 +17,13 @@
 }
 ```
 
-`pause` задаёт секунды тишины перед репликой. Вместо него допустимо точное начало `at` в секундах. Пересечения запрещены. Субтитры совпадают с речью, поле `caption` позволяет сохранить написание произносимых сокращений. Если надпись перекрывает важный предмет, задай поле `y` от 0.11 до 0.90 для высоты центра субтитров, считая сверху. Держи реплики короткими, обычно до 45–55 знаков. Разделяй длинную речь по естественным паузам. Сделай паузу перед развязкой. Голос измеряется после синтеза и кешируется внутри задания.
+`pause` gives silence in seconds before the line. An absolute `at` also works. Lines cannot overlap. `tail` leaves time for a final reaction. Prefer one short sentence per cue, usually up to 45–55 characters. Default captions follow the spoken line. Use `caption` for exact spelling and `y` from 0.11 to 0.90 to move the caption center vertically from the top. Keep sight lines clear.
 
-В `text` пиши названия так, как их должен произнести рассказчик. Сохраняй оригинальное написание в `caption`. Например, для Silero подойдёт `{"text":"Два комм+ита.","caption":"Два коммита."}`. Знак `+` ставится перед ударной гласной при необходимости. Для Kokoro можно написать `P R` в речи и `PR` в субтитрах.
+Write `text` as the narrator should pronounce it. For Kokoro try `P R` in speech and `PR` on screen. For Russian Silero, an optional plus precedes the stressed vowel, for example `{"text":"Два комм+ита.","caption":"Два коммита."}`.
 
-## Расставь планы по timing.json
+## Time the action
 
-Используй реальную длительность `duration` и интервалы `cues[i].start/end`. Запиши `direction.json` со всеми планами. Их границы и время главного действия `beat` абсолютные, в секундах. Первый план начинается в 0. Последний заканчивается вместе с озвученным фильмом.
+Read measured `duration` and `cues[i].start/end` in `timing.json`. Write `direction.json` with all shots. Use absolute seconds for shot starts and action beats. Start at zero, put each beat inside its shot and finish with the narration timeline.
 
 ```json
 {
@@ -35,22 +35,20 @@
 }
 ```
 
-`focus` перечисляет видимые в момент действия объекты с уникальными строковыми метками `userData.actorId`, `propId` или `partId` на реальных группах или мешах. Для намеренного скрытия выбери другой фокус. Проверка оценивает видимую площадь по маске. Прозрачные объекты и надписи обязательно проверь глазами.
+Assign unique strings to `userData.actorId`, `propId` or `partId` on visible Three.js groups or meshes. The `focus` array names those visible at the beat. A mask checks projected area. If hiding a prop deliberately, focus on what remains visible. Review translucent objects and labels visually.
 
-Музыка подстраивается под длину ролика и финальный акцент. В `sounds` укажи несколько точных звуковых событий по времени контакта, например `[[1.3, "paper"], [2.4, "click"], [3.1, "projector"]]`. Для удара, прыжка, перелива и аплодисментов есть `impact`, `jump`, `chime`, `applause`. Доступны также `bell`, `pluck`, `pop`, `motor`, `swish`, `pad`. Подбирай звуки по смыслу, оставляй паузу перед шуткой.
+For a review, put `"file": "src/cart.py"` on at least one shot, replacing the example with an exact path from the change. Optional `"symbol": "place_order"` must occur literally in that file's patch. The renderer displays this evidence until the next such shot. Keep the top 14% free. Show the actual behavior change on a specific input, then the test or boundary to check. Never invent locations, test results or authors.
 
-Для точной настройки используй `[секунда, тип, герцы, длина, громкость, панорама]`. Громкость от 0 до 1, обычно 0.025–0.16. Панорама от −1 до 1, по умолчанию 0. При пустом списке скилл сам добавит лёгкие акценты на `beat`. Настройки музыки и эффектов действуют независимо. При репликах фон автоматически приглушается.
+The original score follows the duration and last beat. In `sounds` place cues at actual contacts, e.g. `[[1.3,"paper"],[2.4,"click"],[3.1,"projector"]]`. Also available are `impact`, `jump`, `chime`, `applause`, `bell`, `pluck`, `pop`, `motor`, `swish` and `pad`. An empty list adds light accents at action beats when enabled. Leave room for silence before a joke.
 
-## Свяжи историю с изменённым кодом
+Use `[seconds, type, hertz, duration, volume, pan]` for fine control. Volume is 0–1, usually 0.025–0.16. Pan is −1 to 1, default 0. Music and effects follow independent switches. The mixer lowers the background during speech.
 
-Для ревью укажи хотя бы у одного плана `"file": "src/cart.py"` с точным путём из `source.json`. Необязательный `"symbol": "place_order"` должен буквально присутствовать в патче этого файла. Скилл выводит путь и идентификатор источника в верхней части экрана до следующей такой ссылки. Оставь верхние 14% свободными. Для главного действия и проверки можно указать разные файлы. Не придумывай строки, тесты, результаты или автора. Формулируй оставшийся риск как проверяемый вопрос.
+## Build a real WebGL scene
 
-## Напиши сцену для реального WebGL
+`scene.mjs` must export `function createScene(THREE, renderer, timing)`. Create geometry, materials, lights and camera once. Return a synchronous `function render(seconds)` that sets absolute poses and calls `renderer.render(scene, camera)` on the provided canvas. The renderer handles 9∶16 at 30 fps. Use procedural CanvasTexture for gradients, textures and signs.
 
-`scene.mjs` экспортирует `function createScene(THREE, renderer, timing)`. Создай граф сцены, материалы, источники света и камеру один раз. Верни синхронную функцию `render(seconds)`, которая задаёт позы от абсолютного времени и вызывает `renderer.render(scene, camera)` на основном холсте. `timing` содержит данные из timing.json. Переданный рендерер уже настроен на 9∶16, 30 fps. Для градиентов, фактур и вывесок доступны процедурные CanvasTexture.
-
-- Код работает в изолированном Chromium с Three.js r187. Используй переданный THREE. Не подключай импорт, сеть, внешние файлы, таймеры, динамическое исполнение или DOM-интерфейс. Не меняй размер холста. Предпросмотр запрашивает кадры вразбивку. Вычисляй всё от времени, для случайности бери фиксированный seed.
-- Ставь объёмную сцену с передним, средним и дальним планами. Добивайся выразительного силуэта, фактуры, света по контуру, мягких теней и читаемых глаз. Оставляй нижнюю четверть для встроенных субтитров. Для скруглений используй геометрию со скосом или изменённую сегментированную BoxGeometry.
-- Задай герою узнаваемую позу и ритм. Анимируй суставы, взгляд, моргание, перенос веса и запаздывание деталей. Проработай замах, контакт, сопротивление и инерцию. Не допускай скольжения стоп и пролёта предметов сквозь руки. Сохраняй владельца, ориентацию и точку опоры предмета на склейке.
-- В каждом плане выдели одно действие. Привязывай движение камеры к открытию детали, реакции или смене внимания. Задавай плавные ускорения. Резкие склейки согласуй со стартами планов. Убери бессмысленные вращения камеры. Проверь начало, событие и конец каждого плана на листе кадров. Контролируй наиболее быстрые движения по соседним кадрам финального MP4.
-- Если измеренный голос длиннее сцены, сократи реплику или переставь акценты. Оставляй время зрителю заметить причину до реакции. Проверь после рендера, что музыка и звуки не заглушают речь.
+- Use the supplied Three.js r187 in isolated Chromium. No imports, network, external assets, timers, dynamic code execution, DOM interface or canvas resizing. Sparse preview frames may arrive out of sequence. Compute every pose from time and seed randomness.
+- Compose foreground, middle distance and background with clear silhouettes, texture, rim light, soft shadows and readable eyes. Keep the lower quarter free for captions. Use bevels or a modified segmented BoxGeometry for rounded edges.
+- Articulate joints, gaze, blink, weight shifts and delayed follow-through. Show anticipation, contact, resistance and inertia. Prevent foot sliding and props passing through hands. Preserve ownership, orientation and support across edits.
+- Give each shot one readable action. Move the camera to reveal a detail or follow a reaction. Ease movements and align hard cuts with shot starts. Avoid arbitrary spinning. Check the first, action and final frames of every shot plus adjacent frames around fast motion.
+- Shorten lines or move the beats if the voice outlasts the scene. Allow viewers to see the cause before the reaction. Check that the voice stays intelligible over the mix.

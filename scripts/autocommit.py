@@ -1,21 +1,21 @@
 """A repository-scoped Git hook. A queue ticket contains only an immutable commit ID."""
 
 import argparse
-import fcntl
+from filelock import FileLock
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import shlex
-import shutil
 import subprocess as sp
 import sys
 import time
+import agent
+from paths import ROOT
 
 HERE = Path(__file__).resolve()
-HOME = Path(os.getenv("CODEX_HOME", Path.home() / ".codex")).resolve()
-STATE = HOME / "pr-short" / "auto"
+STATE = ROOT / "auto"
 MARKER = "# PR Short post-commit v1"
 
 
@@ -36,16 +36,18 @@ def owned(hook, folder):
     return hook.read_text(errors="replace").splitlines()[1:2] == [MARKER + " " + folder.name]
 
 
-def configure(repo, hook, folder, destination):
+def configure(repo, hook, folder, destination, args):
     if sp.run(["git", "config", "--get", "core.hooksPath"], stdout=sp.DEVNULL).returncode != 1:
         raise ValueError("Custom core.hooksPath. No changes made. Use manual --commit.")
     if (repo / ".git").resolve() != hook.parents[1] or not (repo / ".git").is_dir():
         raise ValueError("Enable from the primary checkout only.")
     if hook.exists() or hook.is_symlink():
         raise ValueError("Existing post-commit hook left untouched. Check auto status.")
-    codex = shutil.which("codex")
-    if not codex:
-        raise ValueError("The Codex CLI must be installed and signed in.")
+    spec = agent.select(args)
+    if HERE.is_relative_to(repo) or (
+        spec.get("executable") and Path(spec["executable"]).resolve().is_relative_to(repo)
+    ):
+        raise ValueError("Install the skill and adapter outside the watched repository.")
     output = (
         Path(destination).expanduser().resolve()
         if destination
@@ -56,26 +58,37 @@ def configure(repo, hook, folder, destination):
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
     output.mkdir(mode=0o700, parents=True, exist_ok=True)
     hook.parent.mkdir(parents=True, exist_ok=True)
-    cfg = {"repo": str(repo), "output": str(output), "codex": codex}
+    cfg = {"repo": str(repo), "output": str(output), "agent": spec}
     (folder / "config.json").write_text(json.dumps(cfg))
     # Pin trusted executables from installation. Never run files from a new commit.
-    cmd = shlex.join([sys.executable, "-B", str(HERE), "enqueue", folder.name])
+    cmd = shlex.join(
+        [
+            Path(sys.executable).as_posix(),
+            "-X",
+            "utf8",
+            "-B",
+            HERE.as_posix(),
+            "enqueue",
+            folder.name,
+        ]
+    )
+    exports = {"PR_SHORT_HOME": ROOT.as_posix()}
+    if os.name != "nt":
+        exports["PATH"] = os.environ.get("PATH", "/usr/bin:/bin")
+    for name in ("CODEX_HOME", "CHROME_BIN", "PR_SHORT_SOFTWARE_GL", "PLAYWRIGHT_BROWSERS_PATH"):
+        if os.environ.get(name):
+            exports[name] = os.environ[name]
     text = (
         "#!/bin/sh\n"
         + MARKER
         + " "
         + folder.name
         + "\n"
-        + "export CODEX_HOME="
-        + shlex.quote(str(HOME))
-        + "\n"
-        + "export PATH="
-        + shlex.quote(os.getenv("PATH", "/usr/bin:/bin"))
-        + "\n"
+        + "".join(f"export {name}={shlex.quote(value)}\n" for name, value in exports.items())
         + cmd
         + " || echo 'PR Short could not queue a review. Check auto status.' >&2\nexit 0\n"
     )
-    with hook.open("x") as f:
+    with hook.open("x", encoding="utf-8", newline="\n") as f:
         f.write(text)
     hook.chmod(0o700)
 
@@ -100,10 +113,11 @@ def enqueue(repo, folder, key):
     }
     env["PR_SHORT_RUNNING"] = "1"
     sp.Popen(
-        [sys.executable, "-B", str(HERE), "worker", key],
+        [sys.executable, "-X", "utf8", "-B", str(HERE), "worker", key],
         cwd=folder,
         env=env,
-        start_new_session=True,
+        start_new_session=os.name != "nt",
+        creationflags=sp.DETACHED_PROCESS | sp.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
         stdin=sp.DEVNULL,
         stdout=sp.DEVNULL,
         stderr=sp.DEVNULL,
@@ -116,8 +130,7 @@ def worker(key):
     if not re.fullmatch("[a-f0-9]{16}", key):
         raise ValueError("Unknown job folder")
     folder = STATE / key
-    with (folder / "lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with FileLock(str(folder / "lock")):
         # A previous interrupted worker must not spend credits by retrying silently.
         for ticket in folder.glob("*.running"):
             ticket.rename(ticket.with_suffix(".failed"))
@@ -152,6 +165,7 @@ def main():
     parser.add_argument("action", choices=["enable", "disable", "status", "worker", "enqueue"])
     parser.add_argument("key", nargs="?")
     parser.add_argument("--output")
+    agent.options(parser, hook=True)
     a = parser.parse_args()
     if a.action == "worker":
         return worker(a.key)
@@ -160,7 +174,7 @@ def main():
     if a.action == "enqueue":
         return enqueue(repo, folder, a.key)
     if a.action == "enable":
-        configure(repo, hook, folder, a.output)
+        configure(repo, hook, folder, a.output, a)
     if a.action == "disable":
         if owned(hook, folder):
             hook.unlink()
@@ -168,10 +182,12 @@ def main():
         for ticket in folder.glob("*.pending"):
             ticket.unlink(missing_ok=True)
     active = owned(hook, folder) and config.exists() and os.access(hook, os.X_OK)
+    saved = json.loads(config.read_text()) if config.exists() else {}
     status = dict(
         enabled=active,
         repo=str(repo),
-        output=json.loads(config.read_text())["output"] if config.exists() else None,
+        output=saved.get("output"),
+        agent=saved.get("agent", {}).get("kind", "codex" if "codex" in saved else None),
     )
     for state in ("pending", "running", "failed"):
         status[state] = [f.stem.split("-")[-1] for f in sorted(folder.glob("*." + state))]

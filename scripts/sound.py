@@ -5,6 +5,8 @@ import json
 import math
 import os
 import re
+import shutil
+import sys
 import subprocess as sp
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 import voice_models
@@ -14,6 +16,8 @@ SR = 48000
 
 
 def say_voice(cfg):
+    if sys.platform != "darwin" or not shutil.which("say"):
+        raise ValueError("No matching local voice. The say engine requires macOS.")
     lang = cfg["language"].lower().replace("_", "-")
     code = lang.split("-")[0]
     voices = []
@@ -50,13 +54,30 @@ def say_voice(cfg):
     )
 
 
+def espeak_voice(cfg):
+    if not shutil.which("espeak-ng"):
+        raise ValueError("No matching local voice. Install eSpeak NG and add espeak-ng to PATH.")
+    lang = cfg["language"].lower()
+    code = lang.split("-")[0]
+    voices = []
+    for row in sp.check_output(["espeak-ng", "--voices"], text=True, encoding="utf-8").splitlines():
+        parts = row.split()
+        if len(parts) > 1 and parts[0].isdigit() and parts[1].split("-")[0] == code:
+            voices.append(parts[1])
+    selected = cfg["tts"].get("voice")
+    for name in [selected] if selected else [lang, code, *voices]:
+        if name in voices:
+            return name
+    raise ValueError(f"No matching local voice for {lang}. Check espeak-ng --voices.")
+
+
 def narrator(cfg):
     tts = cfg["tts"]
     provider = tts["provider"]
     selected = tts.get("voice")
     if provider == "openai":
         return provider, selected or "onyx"
-    if provider not in ("local", "say"):
+    if provider not in ("local", "say", "espeak"):
         raise ValueError("Unknown voice provider")
     lang = cfg["language"].lower().split("-")[0]
     if provider == "local" and lang in voice_models.DEFAULTS:
@@ -68,6 +89,8 @@ def narrator(cfg):
         ):
             return engine, selected
         # A saved macOS voice from an earlier install is an explicit choice.
+    if provider == "espeak" or (provider == "local" and sys.platform != "darwin"):
+        return "espeak", espeak_voice(cfg)
     return "say", say_voice(cfg)
 
 
@@ -95,6 +118,24 @@ def synthesize(dest, text, cfg, voice):
         sp.run(
             ["say", "-v", voice, "-r", str(cfg["tts"]["rate"]), "-o", str(dest), "-f", "-"],
             input=text.encode(),
+            check=True,
+            timeout=60,
+        )
+    elif engine == "espeak":
+        sp.run(
+            [
+                "espeak-ng",
+                "-b",
+                "1",
+                "-v",
+                voice,
+                "-s",
+                str(cfg["tts"]["rate"]),
+                "-w",
+                str(dest),
+                "--stdin",
+            ],
+            input=text.encode("utf-8"),
             check=True,
             timeout=60,
         )

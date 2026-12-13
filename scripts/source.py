@@ -51,7 +51,7 @@ def names_for_header(first):
         return None
 
 
-def read(repo, target, base=None, *, commit=None):
+def read(repo, target, base=None, *, commit=None, patch_file=None):
     repo = Path(repo).resolve()
     env = dict(
         os.environ,
@@ -103,7 +103,15 @@ def read(repo, target, base=None, *, commit=None):
                 continue
             add(paths[1], "diff --git " + chunk)
 
-    if commit is not None:
+    if patch_file is not None:
+        if commit is not None or target or base:
+            raise ValueError("Choose just one source")
+        path = Path(patch_file).expanduser()
+        if not path.is_file() or path.stat().st_size > 16 * 1024 * 1024:
+            raise ValueError("Supply a Git patch up to 16 MiB")
+        add_diff(path.read_text(encoding="utf-8", errors="replace"))
+        meta = dict(mode="patch", head=None, base=None)
+    elif commit is not None:
         if target or base or not commit:
             raise ValueError("Select exactly one commit or another change source.")
         github = re.fullmatch(

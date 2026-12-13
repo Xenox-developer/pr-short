@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""PR Short. A staged local driver for a Codex-authored Three.js cartoon."""
+"""PR Short. Turn a change into a narrated Three.js cartoon."""
 
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -13,12 +14,14 @@ import sys
 import tempfile
 import uuid
 
+import agent
 import movie
 import sound
 import source
 import voice_models
 
-ROOT = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).resolve() / "pr-short"
+from paths import ROOT
+
 RUNTIME = ROOT / "runtime"
 CONFIG = Path(os.environ.get("PR_SHORT_SETTINGS", ROOT / "settings.json")).resolve()
 JOBS = Path(os.getenv("PR_SHORT_JOBS", Path(tempfile.gettempdir()) / "pr-short-jobs")).resolve()
@@ -57,7 +60,7 @@ def settings():
     for key, default in DEFAULTS["audio"].items():
         if not isinstance(audio.setdefault(key, default), bool):
             raise ValueError(f"{key} must be a boolean")
-    if cfg["tts"]["provider"] not in ("local", "say", "openai"):
+    if cfg["tts"]["provider"] not in ("local", "say", "espeak", "openai"):
         raise ValueError("Unknown voice provider")
     if not 95 <= cfg["tts"]["rate"] <= 250:
         raise ValueError("Invalid speech rate")
@@ -125,7 +128,23 @@ def finish(work, out):
             shutil.copyfileobj(src, dest)
         if digest(tmp) != info["files"]["candidate.mp4"]:
             raise ValueError("Copy failed")
-        os.link(tmp, out)  # Atomic, never replace an earlier export.
+        try:
+            os.link(tmp, out)  # Atomic, never replace an earlier export.
+        except OSError as exc:
+            if exc.errno not in (errno.EPERM, errno.ENOTSUP, errno.ENOSYS, errno.EXDEV) and getattr(
+                exc, "winerror", None
+            ) not in (1, 50):
+                raise
+            # exFAT and some network shares cannot create hard links.
+            with out.open("xb") as dest:
+                try:
+                    with tmp.open("rb") as src:
+                        shutil.copyfileobj(src, dest)
+                    dest.flush()
+                except BaseException:
+                    dest.close()
+                    out.unlink(missing_ok=True)
+                    raise
     finally:
         tmp.unlink(missing_ok=True)
     if digest(out) != info["files"]["candidate.mp4"]:
@@ -141,20 +160,26 @@ def main():
     subs.add_parser("models", help="Install or verify the pinned local speech models")
     c = subs.add_parser("config")
     c.add_argument("--language")
-    c.add_argument("--provider", choices=["local", "say", "openai"])
+    c.add_argument("--provider", choices=["local", "say", "espeak", "openai"])
     c.add_argument("--music", choices=["on", "off"])
     c.add_argument("--effects", choices=["on", "off"])
     c.add_argument("--voice")
     c.add_argument("--rate", type=int)
-    start = subs.add_parser("begin")
-    start.add_argument("pr", nargs="?", default="")
-    start.add_argument("--repo", default=".")
-    m = start.add_mutually_exclusive_group()
-    m.add_argument("--branch", action="store_true")
-    m.add_argument("--local", action="store_true")
-    m.add_argument("--commit", nargs="?", const="HEAD", metavar="REVISION")
-    start.add_argument("--base")
-    start.add_argument("--review", action="store_true")
+    for name in ("begin", "run"):
+        start = subs.add_parser(name)
+        if name == "run":
+            agent.options(start)
+            start.add_argument("--output", required=True, type=Path)
+            start.add_argument("--language", help="Override the language for this run only")
+        start.add_argument("pr", nargs="?", default="")
+        start.add_argument("--repo", default=".")
+        m = start.add_mutually_exclusive_group()
+        m.add_argument("--branch", action="store_true")
+        m.add_argument("--local", action="store_true")
+        m.add_argument("--patch", type=Path, help="Read a saved git diff without a checkout")
+        m.add_argument("--commit", nargs="?", const="HEAD", metavar="REVISION")
+        start.add_argument("--base")
+        start.add_argument("--review", action="store_true")
     for cmd in ["voice", "preview", "render", "finish", "discard"]:
         sub = subs.add_parser(cmd)
         sub.add_argument("job", type=Path)
@@ -179,8 +204,8 @@ def main():
         return emit(
             dict(engine=engine, voice=voice, github=bool(shutil.which("gh")), webgl=True, **cfg)
         )
-    if command == "begin":
-        if (args.pr and (args.local or args.branch or args.commit is not None)) or (
+    if command in ("begin", "run"):
+        if (args.pr and (args.local or args.branch or args.patch or args.commit is not None)) or (
             args.base and not args.branch
         ):
             parser.error("Choose one source. --base requires --branch.")
@@ -190,13 +215,25 @@ def main():
             or (re.fullmatch("[0-9a-fA-F]{7,64}", args.pr) and not args.pr.isdecimal())
         ):
             args.commit, args.pr = args.pr, ""
+        if command == "run":
+            spec = agent.select(args)
+            if args.language and args.language != cfg["language"]:
+                if not re.fullmatch("[a-zA-Z]{2,3}(-[a-zA-Z0-9]{2,8})*", args.language):
+                    raise ValueError("Use a language tag")
+                cfg.update(language=args.language)
+                cfg["tts"]["voice"] = None
         src = source.read(
             args.repo,
             "--local" if args.local else "--branch" if args.branch else args.pr,
             args.base,
             commit=args.commit,
+            patch_file=args.patch,
         )
         src["review"] = args.review or src["mode"] == "commit"
+        if command == "run":
+            from screenplay import generate
+
+            return generate(src, cfg, args.output.expanduser().absolute(), spec)
         JOBS.mkdir(parents=True, exist_ok=True, mode=0o700)
         work = JOBS / uuid.uuid4().hex
         work.mkdir(mode=0o700)

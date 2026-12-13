@@ -11,7 +11,7 @@ export function titles(w,h,lang,cues,proof=[]){
     if(cache.has(s)) return cache.get(s);
     for(let sz=54;sz>=36;sz-=2){
       const size=sz*w/1080;
-      const font='750 '+size+'px "Avenir Next","Helvetica Neue",Arial,sans-serif';
+      const font='750 '+size+'px "Avenir Next","Helvetica Neue",Arial,"Noto Sans","DejaVu Sans",sans-serif';
       g.font=font;
       const width=x=>g.measureText(x.trim()).width;
       const tokens=(/\s/u.test(s)?s.match(/\S+\s*/gu):segment(s,'word'));
@@ -46,7 +46,7 @@ export function titles(w,h,lang,cues,proof=[]){
     if(ref){
       g.save();
       const unit=w/1080, y=h*.082;
-      g.font='bold '+(33*unit)+'px Menlo,monospace';
+      g.font='bold '+(33*unit)+'px Menlo,Consolas,"DejaVu Sans Mono",monospace';
       const text=ref.file+(ref.symbol?' / '+ref.symbol:'');
       let label=text;
       const prefix=ref.tag+'   ';

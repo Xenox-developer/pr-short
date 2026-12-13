@@ -21,6 +21,12 @@ def host(runtime, *args):
                 "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
                 shutil.which("google-chrome"),
                 shutil.which("chromium"),
+                shutil.which("chromium-browser"),
+                *[
+                    str(Path(os.environ[key]) / "Google/Chrome/Application/chrome.exe")
+                    for key in ("PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA")
+                    if os.name == "nt" and key in os.environ
+                ],
             ]
             if p and Path(p).exists()
         ),
@@ -28,7 +34,26 @@ def host(runtime, *args):
     )
     env = {
         k: os.environ[k]
-        for k in ("PATH", "HOME", "TMPDIR", "LANG", "USER", "DISPLAY")
+        for k in (
+            "PATH",
+            "HOME",
+            "TMPDIR",
+            "LANG",
+            "USER",
+            "DISPLAY",
+            "TMP",
+            "TEMP",
+            "SYSTEMROOT",
+            "WINDIR",
+            "LOCALAPPDATA",
+            "APPDATA",
+            "USERPROFILE",
+            "COMSPEC",
+            "PLAYWRIGHT_BROWSERS_PATH",
+            "PR_SHORT_SOFTWARE_GL",
+            "XDG_RUNTIME_DIR",
+            "XDG_CACHE_HOME",
+        )
         if k in os.environ
     }
     env.update(NODE_PATH=str(runtime / "node_modules"), CHROME_BIN=chrome)

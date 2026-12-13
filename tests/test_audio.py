@@ -70,7 +70,11 @@ class AudioTests(unittest.TestCase):
                 self.assertEqual(sound.narrator(cfg), expected)
             cfg["tts"]["voice"] = "xenia"
             self.assertEqual(sound.narrator(cfg), ("silero", "xenia"))
-            with patch.object(sound.sp, "check_output", return_value="Milena  ru_RU  # Hello\n"):
+            with (
+                patch.object(sound.sys, "platform", "darwin"),
+                patch.object(sound.shutil, "which", return_value="/usr/bin/say"),
+                patch.object(sound.sp, "check_output", return_value="Milena  ru_RU  # Hello\n"),
+            ):
                 cfg["tts"]["voice"] = "Milena"
                 self.assertEqual(sound.narrator(cfg), ("say", "Milena"))
             cfg["tts"].update(provider="openai", voice="nova")
@@ -79,7 +83,11 @@ class AudioTests(unittest.TestCase):
 
     def test_other_languages_use_installed_system_voices(self):
         self.cfg["language"] = "es"
-        with patch.object(sound.sp, "check_output", return_value="Mónica   es_ES   # Hola\n"):
+        with (
+            patch.object(sound.sys, "platform", "darwin"),
+            patch.object(sound.shutil, "which", return_value="/usr/bin/say"),
+            patch.object(sound.sp, "check_output", return_value="Mónica   es_ES   # Hola\n"),
+        ):
             self.assertEqual(sound.narrator(self.cfg), ("say", "Mónica"))
 
     def test_no_download_or_api_on_missing_local_model(self):

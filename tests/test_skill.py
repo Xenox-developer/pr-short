@@ -137,7 +137,7 @@ class SkillTests(unittest.TestCase):
         before = hook.read_bytes()
         with patch.object(autocommit.sp, "run", return_value=subprocess.CompletedProcess([], 1)):
             with self.assertRaisesRegex(ValueError, "Existing post-commit"):
-                autocommit.configure(self.repo, hook, self.root / "state", None)
+                autocommit.configure(self.repo, hook, self.root / "state", None, None)
         self.assertEqual(hook.read_bytes(), before)
         self.assertFalse(autocommit.owned(hook, self.root / "state"))
 

@@ -21,8 +21,10 @@ if (!check) assets.set('/scene.mjs', fs.readFileSync(scene));
 async function capture() {
   const browser = await chromium.launch({
     executablePath: process.env.CHROME_BIN || undefined, headless: true, chromiumSandbox: true,
-    args: ['--enable-gpu', '--disable-background-networking', '--no-first-run', '--disable-renderer-backgrounding'],
-    env: Object.fromEntries(['PATH', 'HOME', 'TMPDIR', 'LANG', 'USER', 'DISPLAY']
+    args: ['--enable-gpu', '--disable-background-networking', '--no-first-run', '--disable-renderer-backgrounding',
+      ...(process.env.PR_SHORT_SOFTWARE_GL === '1' ? ['--use-angle=swiftshader'] : [])],
+    env: Object.fromEntries(['PATH', 'HOME', 'TMPDIR', 'LANG', 'USER', 'DISPLAY', 'TMP', 'TEMP',
+      'SYSTEMROOT', 'WINDIR', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'COMSPEC', 'XDG_RUNTIME_DIR', 'XDG_CACHE_HOME']
       .filter(k => process.env[k]).map(k => [k, process.env[k]])),
   });
   const errors = [];

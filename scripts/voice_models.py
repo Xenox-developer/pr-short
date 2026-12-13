@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 import hashlib
-import os
+from paths import ROOT
 from pathlib import Path
 import subprocess as sp
 import sys
@@ -11,9 +11,7 @@ import wave
 
 import numpy as np
 
-MODEL_DIR = (
-    Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).resolve() / "pr-short" / "models"
-)
+MODEL_DIR = ROOT / "models"
 BASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/"
 FILES = {
     "kokoro-v1.0.onnx": (
